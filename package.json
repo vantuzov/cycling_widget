@@ -1,0 +1,25 @@
+{
+  "name": "cycling_widget",
+  "version": "1.0.0",
+  "description": "",
+  "main": "scriptable.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "node build.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vantuzov/cycling_widget.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/vantuzov/cycling_widget/issues"
+  },
+  "homepage": "https://github.com/vantuzov/cycling_widget#readme",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
