@@ -149,6 +149,26 @@ function isCyclingActivity(activity) {
     && /(ride|cycling|bicycle)/i.test(activity.type);
 }
 
+function isCompletedWorkout(event, activities) {
+  if (
+    event.paired_activity_id !== null
+    && event.paired_activity_id !== undefined
+    && String(event.paired_activity_id) !== ""
+  ) {
+    return true;
+  }
+
+  if (event.id === null || event.id === undefined) {
+    return false;
+  }
+
+  return activities.some(activity =>
+    activity.paired_event_id !== null
+    && activity.paired_event_id !== undefined
+    && String(activity.paired_event_id) === String(event.id)
+  );
+}
+
 async function loadJSON(url, key) {
   const request = new Request(url);
   request.headers = {
@@ -227,7 +247,9 @@ export async function getWidgetData() {
     .filter(event => {
       const startDateLocal = String(event.start_date_local || "");
       const eventDay = startDateLocal.slice(0, 10);
-      return eventDay.length === 10 && eventDay >= today;
+      return eventDay.length === 10
+        && eventDay >= today
+        && !isCompletedWorkout(event, cyclingActivities);
     })
     .sort((a, b) =>
       new Date(a.start_date_local).getTime() -
