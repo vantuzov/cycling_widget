@@ -216,13 +216,7 @@
     const upcoming = events.filter((event) => {
       const startDateLocal = String(event.start_date_local || "");
       const eventDay = startDateLocal.slice(0, 10);
-      if (eventDay < today) {
-        return false;
-      }
-      if (eventDay === today && startDateLocal.includes("T")) {
-        return new Date(startDateLocal) >= now;
-      }
-      return eventDay.length === 10;
+      return eventDay.length === 10 && eventDay >= today;
     }).sort(
       (a, b) => new Date(a.start_date_local).getTime() - new Date(b.start_date_local).getTime()
     );
@@ -279,8 +273,18 @@
     );
     return {
       cardWidth: Math.floor((contentWidth - 7) / 2),
-      contentWidth
+      contentWidth,
+      sectionHeight: Math.floor(contentWidth / 2)
     };
+  }
+  function powerColor(watts) {
+    if (watts < 100) return "#4D8DFF";
+    if (watts < 150) return "#26B6D4";
+    if (watts < 200) return "#50B66A";
+    if (watts < 250) return "#A9C84A";
+    if (watts < 300) return "#E7C847";
+    if (watts < 350) return "#F0943C";
+    return "#E45656";
   }
   function addProgressBar(parent, width, planned, completed) {
     const bar = parent.addStack();
@@ -401,29 +405,24 @@
       context.strokePath();
     });
     let elapsed = 0;
-    let lastY = null;
-    const line = new Path();
     intervals.forEach((interval) => {
       const x1 = left + elapsed / totalDuration * (right - left);
       elapsed += interval.duration;
       const x2 = left + elapsed / totalDuration * (right - left);
-      const startWatts = Number.isFinite(interval.startWatts) ? interval.startWatts : 0;
-      const endWatts = Number.isFinite(interval.endWatts) ? interval.endWatts : startWatts;
-      const y1 = yForWatts(startWatts);
-      const y2 = yForWatts(endWatts);
-      if (lastY === null) {
-        line.move(new Point(x1, y1));
-      } else {
-        line.addLine(new Point(x1, lastY));
-        line.addLine(new Point(x1, y1));
+      if (!Number.isFinite(interval.startWatts) || !Number.isFinite(interval.endWatts)) {
+        return;
       }
-      line.addLine(new Point(x2, y2));
-      lastY = y2;
+      const watts = (interval.startWatts + interval.endWatts) / 2;
+      const blockHeight = Math.max(2, watts / scaleMax * (bottom - top));
+      const blockWidth = Math.max(1, x2 - x1 - 2);
+      context.setFillColor(new Color(powerColor(watts)));
+      context.fillRect(new Rect(
+        x1 + 1,
+        bottom - blockHeight,
+        blockWidth,
+        blockHeight
+      ));
     });
-    context.addPath(line);
-    context.setStrokeColor(new Color(COLORS.accent));
-    context.setLineWidth(2.5);
-    context.strokePath();
     return context.getImage();
   }
   function addMetrics(widget, data) {
@@ -476,48 +475,53 @@
     const widget = new ListWidget();
     widget.backgroundColor = new Color(COLORS.background);
     widget.setPadding(8, 14, 10, 14);
-    const header = widget.addStack();
+    const { contentWidth, sectionHeight } = getLayoutDimensions();
+    const statsSection = widget.addStack();
+    statsSection.layoutVertically();
+    statsSection.size = new Size(contentWidth, sectionHeight);
+    const header = statsSection.addStack();
     header.layoutHorizontally();
     addLabel(header, formatWeekRange(data.weekStart, data.weekEnd), COLORS.text, 11);
-    widget.addSpacer(5);
-    addMetrics(widget, data);
-    widget.addSpacer(7);
-    const divider = widget.addText(" ");
+    statsSection.addSpacer(5);
+    addMetrics(statsSection, data);
+    statsSection.addSpacer();
+    const divider = statsSection.addText(" ");
     divider.font = Font.systemFont(1);
     divider.backgroundColor = new Color(COLORS.grid);
-    widget.addSpacer(6);
-    addLabel(widget, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", COLORS.muted, 9);
-    widget.addSpacer(3);
+    const workoutSection = widget.addStack();
+    workoutSection.layoutVertically();
+    workoutSection.size = new Size(contentWidth, sectionHeight);
+    addLabel(workoutSection, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", COLORS.text, 11);
+    workoutSection.addSpacer(3);
     if (!data.nextWorkout) {
-      const empty = widget.addText("\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A \u043F\u043E\u043A\u0430 \u043D\u0435\u0442");
+      const empty = workoutSection.addText("\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A \u043F\u043E\u043A\u0430 \u043D\u0435\u0442");
       empty.font = Font.semiboldSystemFont(16);
       empty.textColor = new Color(COLORS.text);
     } else {
-      const name = widget.addText(data.nextWorkout.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430");
+      const name = workoutSection.addText(data.nextWorkout.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430");
       name.font = Font.boldSystemFont(17);
       name.textColor = new Color(COLORS.text);
       name.lineLimit = 2;
-      widget.addSpacer(2);
-      const info = widget.addText(
+      workoutSection.addSpacer(2);
+      const info = workoutSection.addText(
         formatWorkoutInfo(data.nextWorkout, data.intervals) || "\u041F\u043B\u0430\u043D Intervals.icu"
       );
       info.font = Font.systemFont(10);
       info.textColor = new Color(COLORS.secondary);
       info.lineLimit = 1;
-      widget.addSpacer(4);
-      addLabel(widget, "\u041C\u041E\u0429\u041D\u041E\u0421\u0422\u042C \xB7 \u0412\u0420\u0415\u041C\u042F", COLORS.muted, 9);
+      workoutSection.addSpacer(4);
+      addLabel(workoutSection, "\u041C\u041E\u0429\u041D\u041E\u0421\u0422\u042C (\u0412\u0442) \xB7 \u0412\u0420\u0415\u041C\u042F", COLORS.muted, 9);
       const chart = createPowerChart(data.intervals);
       if (chart) {
-        const { contentWidth } = getLayoutDimensions();
-        widget.addImage(chart).imageSize = new Size(contentWidth, 54);
+        workoutSection.addImage(chart).imageSize = new Size(contentWidth, 54);
       } else {
-        const noChart = widget.addText("\u0414\u043B\u044F \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438 \u043D\u0435\u0442 \u0441\u0442\u0440\u0443\u043A\u0442\u0443\u0440\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0438\u043D\u0442\u0435\u0440\u0432\u0430\u043B\u043E\u0432");
+        const noChart = workoutSection.addText("\u0414\u043B\u044F \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438 \u043D\u0435\u0442 \u0441\u0442\u0440\u0443\u043A\u0442\u0443\u0440\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0438\u043D\u0442\u0435\u0440\u0432\u0430\u043B\u043E\u0432");
         noChart.font = Font.systemFont(10);
         noChart.textColor = new Color(COLORS.muted);
         noChart.lineLimit = 1;
       }
     }
-    widget.addSpacer();
+    workoutSection.addSpacer();
     widget.refreshAfterDate = new Date(
       Date.now() + CONFIG.refreshMinutes * 60 * 1e3
     );

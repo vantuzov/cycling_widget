@@ -227,13 +227,7 @@ export async function getWidgetData() {
     .filter(event => {
       const startDateLocal = String(event.start_date_local || "");
       const eventDay = startDateLocal.slice(0, 10);
-      if (eventDay < today) {
-        return false;
-      }
-      if (eventDay === today && startDateLocal.includes("T")) {
-        return new Date(startDateLocal) >= now;
-      }
-      return eventDay.length === 10;
+      return eventDay.length === 10 && eventDay >= today;
     })
     .sort((a, b) =>
       new Date(a.start_date_local).getTime() -
