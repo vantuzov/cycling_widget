@@ -22,9 +22,7 @@
     "src/config.js"() {
       CONFIG = {
         apiUrl: "https://intervals.icu/api/v1/athlete/0/events",
-        daysAhead: 14,
         refreshMinutes: 30,
-        workoutsToShow: 4,
         keyName: "intervals_api_key"
       };
     }
@@ -37,26 +35,199 @@
     const d = String(date.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
   }
-  async function getWorkouts() {
-    if (!Keychain.contains(CONFIG.keyName)) {
-      throw new Error("API Key \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D \u0432 Keychain");
+  function getWeekRange(now) {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    return { start, end };
+  }
+  function finiteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+  function sumMetric(items, getValue) {
+    let total = 0;
+    let count = 0;
+    items.forEach((item) => {
+      const value = finiteNumber(getValue(item));
+      if (value !== null && value > 0) {
+        total += value;
+        count += 1;
+      }
+    });
+    return count > 0 ? total : null;
+  }
+  function stepDuration(step) {
+    const duration = step.duration;
+    if (typeof duration === "number") {
+      return duration;
     }
-    const key = Keychain.get(CONFIG.keyName);
-    const start = /* @__PURE__ */ new Date();
-    const end = /* @__PURE__ */ new Date();
-    end.setDate(end.getDate() + CONFIG.daysAhead);
-    const url = CONFIG.apiUrl + `?oldest=${formatDate(start)}&newest=${formatDate(end)}&category=WORKOUT`;
+    if (!duration || typeof duration !== "object") {
+      return null;
+    }
+    const value = finiteNumber(duration.value);
+    if (value === null) {
+      return null;
+    }
+    const units = String(duration.units || duration.unit || "").toLowerCase();
+    if (units.startsWith("min")) {
+      return value * 60;
+    }
+    if (units.startsWith("h")) {
+      return value * 3600;
+    }
+    return value;
+  }
+  function powerValueToWatts(value, units, ftp) {
+    const watts = finiteNumber(value);
+    if (watts === null) {
+      return null;
+    }
+    const normalizedUnits = String(units || "").toLowerCase();
+    if (normalizedUnits.includes("ftp")) {
+      if (finiteNumber(ftp) === null) {
+        return null;
+      }
+      return watts * (watts <= 1 ? 1 : 0.01) * ftp;
+    }
+    if (normalizedUnits === "w" || normalizedUnits.includes("watt")) {
+      return watts;
+    }
+    return null;
+  }
+  function powerRange(power, ftp) {
+    if (!power || typeof power !== "object") {
+      return null;
+    }
+    const units = power.units || power.unit;
+    let low = power.value;
+    let high = power.value;
+    if (low && typeof low === "object") {
+      high = low.end ?? low.high ?? low.value;
+      low = low.start ?? low.low ?? low.value;
+    } else {
+      low = power.start ?? power.low ?? low;
+      high = power.end ?? power.high ?? high;
+    }
+    const start = powerValueToWatts(low, units, ftp);
+    const end = powerValueToWatts(high, units, ftp);
+    return start !== null && end !== null ? { start, end } : null;
+  }
+  function workoutIntervals(workoutDoc, ftp) {
+    const intervals = [];
+    function visit(steps) {
+      if (!Array.isArray(steps) || intervals.length >= 100) {
+        return;
+      }
+      steps.forEach((step) => {
+        if (!step || typeof step !== "object" || intervals.length >= 100) {
+          return;
+        }
+        if (Array.isArray(step.steps)) {
+          const reps = Math.max(1, Math.min(20, Math.floor(finiteNumber(step.reps) || 1)));
+          for (let i = 0; i < reps && intervals.length < 100; i += 1) {
+            visit(step.steps);
+          }
+          return;
+        }
+        const duration = stepDuration(step);
+        if (duration === null || duration <= 0) {
+          return;
+        }
+        const target = powerRange(step.power, ftp);
+        intervals.push({
+          duration,
+          startWatts: target ? target.start : null,
+          endWatts: target ? target.end : null
+        });
+      });
+    }
+    visit(workoutDoc && workoutDoc.steps);
+    return intervals;
+  }
+  function isCyclingActivity(activity) {
+    return typeof activity.type === "string" && /(ride|cycling|bicycle)/i.test(activity.type);
+  }
+  async function loadJSON(url, key) {
     const request = new Request(url);
     request.headers = {
       Authorization: "Basic " + Data.fromString("API_KEY:" + key).toBase64String()
     };
-    const events = await request.loadJSON();
-    if (!Array.isArray(events)) {
-      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A");
+    return request.loadJSON();
+  }
+  async function getWidgetData() {
+    if (!Keychain.contains(CONFIG.keyName)) {
+      throw new Error("API Key \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D \u0432 Keychain");
     }
-    return events.sort(
-      (a, b) => new Date(a.start_date_local) - new Date(b.start_date_local)
+    const key = Keychain.get(CONFIG.keyName);
+    const now = /* @__PURE__ */ new Date();
+    const { start, end } = getWeekRange(now);
+    const weekOldest = formatDate(start);
+    const weekNewest = formatDate(end);
+    const today = formatDate(now);
+    const baseUrl = CONFIG.apiUrl.replace(/\/events$/, "");
+    const [events, activities, athlete] = await Promise.all([
+      loadJSON(
+        `${baseUrl}/events?oldest=${weekOldest}&newest=${weekNewest}&category=WORKOUT`,
+        key
+      ),
+      loadJSON(
+        `${baseUrl}/activities?oldest=${weekOldest}&newest=${today}`,
+        key
+      ),
+      loadJSON(baseUrl, key)
+    ]);
+    if (!Array.isArray(events)) {
+      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u043F\u043B\u0430\u043D\u0430 \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A");
+    }
+    if (!Array.isArray(activities)) {
+      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u044B\u0445 \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A");
+    }
+    if (!athlete || typeof athlete !== "object") {
+      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u043F\u0440\u043E\u0444\u0438\u043B\u044F \u0441\u043F\u043E\u0440\u0442\u0441\u043C\u0435\u043D\u0430");
+    }
+    const cyclingActivities = activities.filter(isCyclingActivity);
+    const planned = {
+      time: sumMetric(
+        events,
+        (event) => finiteNumber(event.moving_time) || sumMetric(
+          workoutIntervals(event.workout_doc, athlete.icu_ftp),
+          (interval) => interval.duration
+        )
+      ),
+      load: sumMetric(events, (event) => event.icu_training_load),
+      distance: sumMetric(events, (event) => event.distance),
+      elevation: sumMetric(events, (event) => event.total_elevation_gain)
+    };
+    const completed = {
+      time: sumMetric(cyclingActivities, (activity) => activity.moving_time) ?? (cyclingActivities.length === 0 ? 0 : null),
+      load: sumMetric(cyclingActivities, (activity) => activity.icu_training_load) ?? (cyclingActivities.length === 0 ? 0 : null),
+      distance: sumMetric(cyclingActivities, (activity) => activity.distance) ?? (cyclingActivities.length === 0 ? 0 : null),
+      elevation: sumMetric(cyclingActivities, (activity) => activity.total_elevation_gain) ?? (cyclingActivities.length === 0 ? 0 : null)
+    };
+    const upcoming = events.filter((event) => {
+      const startDateLocal = String(event.start_date_local || "");
+      const eventDay = startDateLocal.slice(0, 10);
+      if (eventDay < today) {
+        return false;
+      }
+      if (eventDay === today && startDateLocal.includes("T")) {
+        return new Date(startDateLocal) >= now;
+      }
+      return eventDay.length === 10;
+    }).sort(
+      (a, b) => new Date(a.start_date_local).getTime() - new Date(b.start_date_local).getTime()
     );
+    return {
+      weekStart: start,
+      weekEnd: end,
+      planned,
+      completed,
+      nextWorkout: upcoming[0] || null,
+      ftp: finiteNumber(athlete.icu_ftp),
+      intervals: upcoming.length > 0 ? workoutIntervals(upcoming[0].workout_doc, athlete.icu_ftp) : []
+    };
   }
   var init_api = __esm({
     "src/api.js"() {
@@ -65,66 +236,241 @@
   });
 
   // src/design.js
-  function createWidget(events) {
-    const widget = new ListWidget();
-    widget.backgroundColor = new Color("#111318");
-    widget.setPadding(16, 16, 16, 16);
-    const header = widget.addText("CYCLING PLAN");
-    header.font = Font.boldSystemFont(12);
-    header.textColor = new Color("#8B9AAF");
-    widget.addSpacer(12);
-    const today = /* @__PURE__ */ new Date();
-    const todayString = [
-      today.getFullYear(),
-      String(today.getMonth() + 1).padStart(2, "0"),
-      String(today.getDate()).padStart(2, "0")
-    ].join("-");
-    const upcoming = events.filter(
-      (event) => event.start_date_local.slice(0, 10) >= todayString
-    ).slice(0, CONFIG.workoutsToShow);
-    if (upcoming.length === 0) {
-      const empty = widget.addText("\u041D\u0435\u0442 \u0437\u0430\u043F\u043B\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A");
-      empty.textColor = Color.white();
+  function addLabel(parent, text, color = COLORS.secondary, size = 9) {
+    const label = parent.addText(text);
+    label.font = Font.boldSystemFont(size);
+    label.textColor = new Color(color);
+    label.lineLimit = 1;
+    return label;
+  }
+  function formatHours(seconds) {
+    const minutes = Math.round(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const remainder = minutes % 60;
+    return remainder > 0 ? `${hours}\u0447 ${remainder}\u043C` : `${hours}\u0447`;
+  }
+  function formatValue(value, type) {
+    if (value === null || !Number.isFinite(value)) {
+      return "\u2014";
     }
-    upcoming.forEach((event, index) => {
-      const date = new Date(event.start_date_local);
-      const dateText = widget.addText(
-        date.toLocaleDateString("ru-RU", {
-          day: "numeric",
-          month: "short"
-        }).toUpperCase()
-      );
-      dateText.font = Font.boldSystemFont(10);
-      dateText.textColor = new Color("#8B9AAF");
-      widget.addSpacer(2);
-      const name = widget.addText(event.name || "\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430");
-      name.font = Font.semiboldSystemFont(14);
-      name.textColor = Color.white();
-      name.lineLimit = 1;
-      const duration = Math.round(
-        (event.moving_time || 0) / 60
-      );
-      const info = widget.addText(
-        duration > 0 ? `${duration} \u043C\u0438\u043D.` : "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430"
-      );
-      info.font = Font.systemFont(11);
-      info.textColor = new Color("#A0A8B5");
-      if (index !== upcoming.length - 1) {
-        widget.addSpacer(10);
-      }
+    if (type === "time") {
+      return formatHours(value);
+    }
+    if (type === "distance") {
+      const km = value / 1e3;
+      return `${Number.isInteger(km) ? km : km.toFixed(1)} \u043A\u043C`;
+    }
+    if (type === "elevation") {
+      return `${Math.round(value)} \u043C`;
+    }
+    return `${Math.round(value)}`;
+  }
+  function addMetricCard(parent, title, type, planned, completed) {
+    const card = parent.addStack();
+    card.layoutVertically();
+    card.backgroundColor = new Color(COLORS.card);
+    card.cornerRadius = 9;
+    card.setPadding(7, 9, 6, 9);
+    card.size = new Size(145, 52);
+    addLabel(card, title, COLORS.muted, 8);
+    card.addSpacer(3);
+    const values = card.addStack();
+    values.layoutHorizontally();
+    const plan = values.addStack();
+    plan.layoutVertically();
+    const plannedValue = plan.addText(formatValue(planned, type));
+    plannedValue.font = Font.semiboldSystemFont(11);
+    plannedValue.textColor = new Color(COLORS.secondary);
+    plannedValue.lineLimit = 1;
+    addLabel(plan, "\u041F\u041B\u0410\u041D", COLORS.muted, 7);
+    values.addSpacer();
+    const actual = values.addStack();
+    actual.layoutVertically();
+    const completedValue = actual.addText(formatValue(completed, type));
+    completedValue.font = Font.boldSystemFont(12);
+    completedValue.textColor = new Color(COLORS.accent);
+    completedValue.lineLimit = 1;
+    addLabel(actual, "\u0424\u0410\u041A\u0422", COLORS.muted, 7);
+  }
+  function formatWeekRange(start, end) {
+    const startMonth = start.toLocaleDateString("ru-RU", { month: "short" }).replace(".", "").toUpperCase();
+    const endMonth = end.toLocaleDateString("ru-RU", { month: "short" }).replace(".", "").toUpperCase();
+    if (startMonth === endMonth) {
+      return `${start.getDate()}\u2013${end.getDate()} ${endMonth}`;
+    }
+    return `${start.getDate()} ${startMonth} \u2013 ${end.getDate()} ${endMonth}`;
+  }
+  function formatWorkoutInfo(workout, intervals) {
+    const parts = [];
+    const date = new Date(workout.start_date_local);
+    if (Number.isFinite(date.getTime())) {
+      parts.push(date.toLocaleDateString("ru-RU", {
+        weekday: "short",
+        day: "numeric",
+        month: "short"
+      }).toUpperCase());
+    }
+    const seconds = Number(workout.moving_time) || intervals.reduce((total, interval) => total + interval.duration, 0);
+    if (seconds > 0) {
+      parts.push(formatHours(seconds));
+    }
+    if (Number.isFinite(workout.icu_training_load) && workout.icu_training_load > 0) {
+      parts.push(`\u041D\u0410\u0413\u0420\u0423\u0417\u041A\u0410 ${Math.round(workout.icu_training_load)}`);
+    }
+    return parts.join("  \xB7  ");
+  }
+  function createPowerChart(intervals) {
+    const powered = intervals.filter(
+      (interval) => Number.isFinite(interval.startWatts) && Number.isFinite(interval.endWatts)
+    );
+    if (powered.length === 0) {
+      return null;
+    }
+    const width = 280;
+    const height = 58;
+    const left = 2;
+    const right = width - 2;
+    const top = 5;
+    const bottom = height - 4;
+    const totalDuration = intervals.reduce(
+      (total, interval) => total + interval.duration,
+      0
+    );
+    const maxWatts = Math.max(
+      100,
+      ...powered.flatMap((interval) => [interval.startWatts, interval.endWatts])
+    );
+    const scaleMax = Math.ceil(maxWatts / 50) * 50;
+    const yForWatts = (watts) => bottom - watts / scaleMax * (bottom - top);
+    const context = new DrawContext();
+    context.size = new Size(width, height);
+    context.opaque = false;
+    context.respectScreenScale = true;
+    [0.5, 1].forEach((fraction) => {
+      const y = bottom - fraction * (bottom - top);
+      const grid = new Path();
+      grid.move(new Point(left, y));
+      grid.addLine(new Point(right, y));
+      context.addPath(grid);
+      context.setStrokeColor(new Color(COLORS.grid));
+      context.setLineWidth(1);
+      context.strokePath();
     });
-    widget.addSpacer();
-    const footer = widget.addText("INTERVALS.ICU");
-    footer.font = Font.systemFont(8);
-    footer.textColor = new Color("#687386");
+    let elapsed = 0;
+    let lastY = null;
+    const line = new Path();
+    intervals.forEach((interval) => {
+      const x1 = left + elapsed / totalDuration * (right - left);
+      elapsed += interval.duration;
+      const x2 = left + elapsed / totalDuration * (right - left);
+      const startWatts = Number.isFinite(interval.startWatts) ? interval.startWatts : 0;
+      const endWatts = Number.isFinite(interval.endWatts) ? interval.endWatts : startWatts;
+      const y1 = yForWatts(startWatts);
+      const y2 = yForWatts(endWatts);
+      if (lastY === null) {
+        line.move(new Point(x1, y1));
+      } else {
+        line.addLine(new Point(x1, lastY));
+        line.addLine(new Point(x1, y1));
+      }
+      line.addLine(new Point(x2, y2));
+      lastY = y2;
+    });
+    context.addPath(line);
+    context.setStrokeColor(new Color(COLORS.accent));
+    context.setLineWidth(2.5);
+    context.strokePath();
+    return context.getImage();
+  }
+  function addMetrics(widget, data) {
+    const firstRow = widget.addStack();
+    firstRow.layoutHorizontally();
+    firstRow.spacing = 7;
+    addMetricCard(firstRow, "\u0412\u0420\u0415\u041C\u042F", "time", data.planned.time, data.completed.time);
+    addMetricCard(firstRow, "\u041D\u0410\u0413\u0420\u0423\u0417\u041A\u0410", "load", data.planned.load, data.completed.load);
+    widget.addSpacer(6);
+    const secondRow = widget.addStack();
+    secondRow.layoutHorizontally();
+    secondRow.spacing = 7;
+    addMetricCard(
+      secondRow,
+      "\u0414\u0418\u0421\u0422\u0410\u041D\u0426\u0418\u042F",
+      "distance",
+      data.planned.distance,
+      data.completed.distance
+    );
+    addMetricCard(
+      secondRow,
+      "\u041D\u0410\u0411\u041E\u0420 \u0412\u042B\u0421\u041E\u0422\u042B",
+      "elevation",
+      data.planned.elevation,
+      data.completed.elevation
+    );
+  }
+  function createWidget(data) {
+    const widget = new ListWidget();
+    widget.backgroundColor = new Color(COLORS.background);
+    widget.setPadding(14, 14, 14, 14);
+    const header = widget.addStack();
+    header.layoutHorizontally();
+    addLabel(header, "\u042D\u0422\u0410 \u041D\u0415\u0414\u0415\u041B\u042F", COLORS.text, 10);
+    header.addSpacer();
+    addLabel(header, formatWeekRange(data.weekStart, data.weekEnd), COLORS.secondary, 9);
+    widget.addSpacer(7);
+    addMetrics(widget, data);
+    widget.addSpacer(9);
+    const divider = widget.addText(" ");
+    divider.font = Font.systemFont(1);
+    divider.backgroundColor = new Color(COLORS.grid);
+    widget.addSpacer(8);
+    addLabel(widget, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", COLORS.muted, 8);
+    widget.addSpacer(3);
+    if (!data.nextWorkout) {
+      const empty = widget.addText("\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A \u043F\u043E\u043A\u0430 \u043D\u0435\u0442");
+      empty.font = Font.semiboldSystemFont(14);
+      empty.textColor = new Color(COLORS.text);
+    } else {
+      const name = widget.addText(data.nextWorkout.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430");
+      name.font = Font.boldSystemFont(15);
+      name.textColor = new Color(COLORS.text);
+      name.lineLimit = 2;
+      widget.addSpacer(2);
+      const info = widget.addText(
+        formatWorkoutInfo(data.nextWorkout, data.intervals) || "\u041F\u043B\u0430\u043D Intervals.icu"
+      );
+      info.font = Font.systemFont(9);
+      info.textColor = new Color(COLORS.secondary);
+      info.lineLimit = 1;
+      widget.addSpacer(4);
+      addLabel(widget, "\u041C\u041E\u0429\u041D\u041E\u0421\u0422\u042C \xB7 \u0412\u0420\u0415\u041C\u042F", COLORS.muted, 8);
+      const chart = createPowerChart(data.intervals);
+      if (chart) {
+        widget.addImage(chart).imageSize = new Size(280, 58);
+      } else {
+        const noChart = widget.addText("\u0414\u043B\u044F \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438 \u043D\u0435\u0442 \u0441\u0442\u0440\u0443\u043A\u0442\u0443\u0440\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0438\u043D\u0442\u0435\u0440\u0432\u0430\u043B\u043E\u0432");
+        noChart.font = Font.systemFont(9);
+        noChart.textColor = new Color(COLORS.muted);
+        noChart.lineLimit = 1;
+      }
+    }
     widget.refreshAfterDate = new Date(
       Date.now() + CONFIG.refreshMinutes * 60 * 1e3
     );
     return widget;
   }
+  var COLORS;
   var init_design = __esm({
     "src/design.js"() {
       init_config();
+      COLORS = {
+        background: "#111318",
+        card: "#1A2029",
+        accent: "#B7F36B",
+        text: "#F4F6F8",
+        secondary: "#9AA6B5",
+        muted: "#687386",
+        grid: "#303846"
+      };
     }
   });
 
@@ -135,24 +481,25 @@
       init_design();
       async function main() {
         try {
-          const events = await getWorkouts();
-          const widget = createWidget(events);
+          const data = await getWidgetData();
+          const widget = createWidget(data);
           if (config.runsInWidget) {
             Script.setWidget(widget);
           } else {
-            await widget.presentMedium();
+            await widget.presentLarge();
           }
         } catch (error) {
           const widget = new ListWidget();
           widget.backgroundColor = new Color("#111318");
-          const message = widget.addText("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044C \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438");
+          widget.setPadding(16, 16, 16, 16);
+          const message = widget.addText("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435");
           message.textColor = Color.white();
           const detail = widget.addText(String(error));
           detail.textColor = Color.gray();
           if (config.runsInWidget) {
             Script.setWidget(widget);
           } else {
-            await widget.presentMedium();
+            await widget.presentLarge();
           }
         }
         Script.complete();

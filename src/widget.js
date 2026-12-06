@@ -1,21 +1,22 @@
-import { getWorkouts } from "./api.js";
+import { getWidgetData } from "./api.js";
 import { createWidget } from "./design.js";
 
 async function main() {
   try {
-    const events = await getWorkouts();
-    const widget = createWidget(events);
+    const data = await getWidgetData();
+    const widget = createWidget(data);
 
     if (config.runsInWidget) {
       Script.setWidget(widget);
     } else {
-      await widget.presentMedium();
+      await widget.presentLarge();
     }
   } catch (error) {
     const widget = new ListWidget();
     widget.backgroundColor = new Color("#111318");
+    widget.setPadding(16, 16, 16, 16);
 
-    const message = widget.addText("Не удалось загрузить тренировки");
+    const message = widget.addText("Не удалось загрузить данные");
     message.textColor = Color.white();
 
     const detail = widget.addText(String(error));
@@ -24,7 +25,7 @@ async function main() {
     if (config.runsInWidget) {
       Script.setWidget(widget);
     } else {
-      await widget.presentMedium();
+      await widget.presentLarge();
     }
   }
 
