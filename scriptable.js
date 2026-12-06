@@ -22,6 +22,7 @@
     "src/config.js"() {
       CONFIG = {
         apiUrl: "https://intervals.icu/api/v1/athlete/0/events",
+        daysAhead: 14,
         refreshMinutes: 30,
         keyName: "intervals_api_key"
       };
@@ -166,10 +167,12 @@
     const weekOldest = formatDate(start);
     const weekNewest = formatDate(end);
     const today = formatDate(now);
+    const upcomingEnd = new Date(now);
+    upcomingEnd.setDate(upcomingEnd.getDate() + CONFIG.daysAhead);
     const baseUrl = CONFIG.apiUrl.replace(/\/events$/, "");
     const [events, activities, athlete] = await Promise.all([
       loadJSON(
-        `${baseUrl}/events?oldest=${weekOldest}&newest=${weekNewest}&category=WORKOUT`,
+        `${baseUrl}/events?oldest=${weekOldest}&newest=${formatDate(upcomingEnd)}&category=WORKOUT`,
         key
       ),
       loadJSON(
@@ -187,18 +190,22 @@
     if (!athlete || typeof athlete !== "object") {
       throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u043F\u0440\u043E\u0444\u0438\u043B\u044F \u0441\u043F\u043E\u0440\u0442\u0441\u043C\u0435\u043D\u0430");
     }
+    const weekEvents = events.filter((event) => {
+      const eventDay = String(event.start_date_local || "").slice(0, 10);
+      return eventDay >= weekOldest && eventDay <= weekNewest;
+    });
     const cyclingActivities = activities.filter(isCyclingActivity);
     const planned = {
       time: sumMetric(
-        events,
+        weekEvents,
         (event) => finiteNumber(event.moving_time) || sumMetric(
           workoutIntervals(event.workout_doc, athlete.icu_ftp),
           (interval) => interval.duration
         )
       ),
-      load: sumMetric(events, (event) => event.icu_training_load),
-      distance: sumMetric(events, (event) => event.distance),
-      elevation: sumMetric(events, (event) => event.total_elevation_gain)
+      load: sumMetric(weekEvents, (event) => event.icu_training_load),
+      distance: sumMetric(weekEvents, (event) => event.distance),
+      elevation: sumMetric(weekEvents, (event) => event.total_elevation_gain)
     };
     const completed = {
       time: sumMetric(cyclingActivities, (activity) => activity.moving_time) ?? (cyclingActivities.length === 0 ? 0 : null),
@@ -265,32 +272,69 @@
     }
     return `${Math.round(value)}`;
   }
-  function addMetricCard(parent, title, type, planned, completed) {
+  function getLayoutDimensions() {
+    const contentWidth = Math.min(
+      370,
+      Math.max(260, Device.screenSize().width - 60)
+    );
+    return {
+      cardWidth: Math.floor((contentWidth - 7) / 2),
+      contentWidth
+    };
+  }
+  function addProgressBar(parent, width, planned, completed) {
+    const bar = parent.addStack();
+    bar.layoutHorizontally();
+    bar.size = new Size(width, 4);
+    const ratio = planned > 0 && completed > 0 ? Math.min(completed / planned, 1) : 0;
+    const filledWidth = Math.round(width * ratio);
+    if (filledWidth > 0) {
+      const fill = bar.addStack();
+      fill.backgroundColor = new Color(COLORS.accent);
+      fill.size = new Size(filledWidth, 4);
+    }
+    if (filledWidth < width) {
+      const remainder = bar.addStack();
+      remainder.backgroundColor = new Color(COLORS.grid);
+      remainder.size = new Size(width - filledWidth, 4);
+    }
+  }
+  function addMetricCard(parent, title, type, planned, completed, width, compareToPlan) {
     const card = parent.addStack();
     card.layoutVertically();
     card.backgroundColor = new Color(COLORS.card);
     card.cornerRadius = 9;
-    card.setPadding(7, 9, 6, 9);
-    card.size = new Size(145, 52);
-    addLabel(card, title, COLORS.muted, 8);
-    card.addSpacer(3);
-    const values = card.addStack();
-    values.layoutHorizontally();
-    const plan = values.addStack();
-    plan.layoutVertically();
-    const plannedValue = plan.addText(formatValue(planned, type));
-    plannedValue.font = Font.semiboldSystemFont(11);
-    plannedValue.textColor = new Color(COLORS.secondary);
-    plannedValue.lineLimit = 1;
-    addLabel(plan, "\u041F\u041B\u0410\u041D", COLORS.muted, 7);
-    values.addSpacer();
-    const actual = values.addStack();
-    actual.layoutVertically();
-    const completedValue = actual.addText(formatValue(completed, type));
-    completedValue.font = Font.boldSystemFont(12);
+    card.setPadding(7, 10, 7, 10);
+    card.size = new Size(width, compareToPlan ? 62 : 54);
+    addLabel(card, title, COLORS.muted, 9);
+    if (compareToPlan) {
+      card.addSpacer(2);
+      const values = card.addStack();
+      values.layoutHorizontally();
+      const actual = values.addStack();
+      actual.layoutVertically();
+      const completedValue2 = actual.addText(formatValue(completed, type));
+      completedValue2.font = Font.boldSystemFont(14);
+      completedValue2.textColor = new Color(COLORS.accent);
+      completedValue2.lineLimit = 1;
+      addLabel(actual, "\u0424\u0410\u041A\u0422", COLORS.muted, 8);
+      values.addSpacer();
+      const plan = values.addStack();
+      plan.layoutVertically();
+      const plannedValue = plan.addText(formatValue(planned, type));
+      plannedValue.font = Font.semiboldSystemFont(13);
+      plannedValue.textColor = new Color(COLORS.secondary);
+      plannedValue.lineLimit = 1;
+      addLabel(plan, "\u041F\u041B\u0410\u041D", COLORS.muted, 8);
+      card.addSpacer(3);
+      addProgressBar(card, width - 20, planned, completed);
+      return;
+    }
+    card.addSpacer(5);
+    const completedValue = card.addText(formatValue(completed, type));
+    completedValue.font = Font.boldSystemFont(16);
     completedValue.textColor = new Color(COLORS.accent);
     completedValue.lineLimit = 1;
-    addLabel(actual, "\u0424\u0410\u041A\u0422", COLORS.muted, 7);
   }
   function formatWeekRange(start, end) {
     const startMonth = start.toLocaleDateString("ru-RU", { month: "short" }).replace(".", "").toUpperCase();
@@ -326,8 +370,8 @@
     if (powered.length === 0) {
       return null;
     }
-    const width = 280;
-    const height = 58;
+    const { contentWidth: width } = getLayoutDimensions();
+    const height = 54;
     const left = 2;
     const right = width - 2;
     const top = 5;
@@ -383,12 +427,29 @@
     return context.getImage();
   }
   function addMetrics(widget, data) {
+    const { cardWidth } = getLayoutDimensions();
     const firstRow = widget.addStack();
     firstRow.layoutHorizontally();
     firstRow.spacing = 7;
-    addMetricCard(firstRow, "\u0412\u0420\u0415\u041C\u042F", "time", data.planned.time, data.completed.time);
-    addMetricCard(firstRow, "\u041D\u0410\u0413\u0420\u0423\u0417\u041A\u0410", "load", data.planned.load, data.completed.load);
-    widget.addSpacer(6);
+    addMetricCard(
+      firstRow,
+      "\u0412\u0420\u0415\u041C\u042F",
+      "time",
+      data.planned.time,
+      data.completed.time,
+      cardWidth,
+      true
+    );
+    addMetricCard(
+      firstRow,
+      "\u041D\u0410\u0413\u0420\u0423\u0417\u041A\u0410",
+      "load",
+      data.planned.load,
+      data.completed.load,
+      cardWidth,
+      true
+    );
+    widget.addSpacer(5);
     const secondRow = widget.addStack();
     secondRow.layoutHorizontally();
     secondRow.spacing = 7;
@@ -396,63 +457,67 @@
       secondRow,
       "\u0414\u0418\u0421\u0422\u0410\u041D\u0426\u0418\u042F",
       "distance",
-      data.planned.distance,
-      data.completed.distance
+      null,
+      data.completed.distance,
+      cardWidth,
+      false
     );
     addMetricCard(
       secondRow,
       "\u041D\u0410\u0411\u041E\u0420 \u0412\u042B\u0421\u041E\u0422\u042B",
       "elevation",
-      data.planned.elevation,
-      data.completed.elevation
+      null,
+      data.completed.elevation,
+      cardWidth,
+      false
     );
   }
   function createWidget(data) {
     const widget = new ListWidget();
     widget.backgroundColor = new Color(COLORS.background);
-    widget.setPadding(14, 14, 14, 14);
+    widget.setPadding(8, 14, 10, 14);
     const header = widget.addStack();
     header.layoutHorizontally();
-    addLabel(header, "\u042D\u0422\u0410 \u041D\u0415\u0414\u0415\u041B\u042F", COLORS.text, 10);
-    header.addSpacer();
-    addLabel(header, formatWeekRange(data.weekStart, data.weekEnd), COLORS.secondary, 9);
-    widget.addSpacer(7);
+    addLabel(header, formatWeekRange(data.weekStart, data.weekEnd), COLORS.text, 11);
+    widget.addSpacer(5);
     addMetrics(widget, data);
-    widget.addSpacer(9);
+    widget.addSpacer(7);
     const divider = widget.addText(" ");
     divider.font = Font.systemFont(1);
     divider.backgroundColor = new Color(COLORS.grid);
-    widget.addSpacer(8);
-    addLabel(widget, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", COLORS.muted, 8);
+    widget.addSpacer(6);
+    addLabel(widget, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", COLORS.muted, 9);
     widget.addSpacer(3);
     if (!data.nextWorkout) {
       const empty = widget.addText("\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A \u043F\u043E\u043A\u0430 \u043D\u0435\u0442");
-      empty.font = Font.semiboldSystemFont(14);
+      empty.font = Font.semiboldSystemFont(16);
       empty.textColor = new Color(COLORS.text);
     } else {
       const name = widget.addText(data.nextWorkout.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430");
-      name.font = Font.boldSystemFont(15);
+      name.font = Font.boldSystemFont(17);
       name.textColor = new Color(COLORS.text);
       name.lineLimit = 2;
       widget.addSpacer(2);
       const info = widget.addText(
         formatWorkoutInfo(data.nextWorkout, data.intervals) || "\u041F\u043B\u0430\u043D Intervals.icu"
       );
-      info.font = Font.systemFont(9);
+      info.font = Font.systemFont(10);
       info.textColor = new Color(COLORS.secondary);
       info.lineLimit = 1;
       widget.addSpacer(4);
-      addLabel(widget, "\u041C\u041E\u0429\u041D\u041E\u0421\u0422\u042C \xB7 \u0412\u0420\u0415\u041C\u042F", COLORS.muted, 8);
+      addLabel(widget, "\u041C\u041E\u0429\u041D\u041E\u0421\u0422\u042C \xB7 \u0412\u0420\u0415\u041C\u042F", COLORS.muted, 9);
       const chart = createPowerChart(data.intervals);
       if (chart) {
-        widget.addImage(chart).imageSize = new Size(280, 58);
+        const { contentWidth } = getLayoutDimensions();
+        widget.addImage(chart).imageSize = new Size(contentWidth, 54);
       } else {
         const noChart = widget.addText("\u0414\u043B\u044F \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438 \u043D\u0435\u0442 \u0441\u0442\u0440\u0443\u043A\u0442\u0443\u0440\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0438\u043D\u0442\u0435\u0440\u0432\u0430\u043B\u043E\u0432");
-        noChart.font = Font.systemFont(9);
+        noChart.font = Font.systemFont(10);
         noChart.textColor = new Color(COLORS.muted);
         noChart.lineLimit = 1;
       }
     }
+    widget.addSpacer();
     widget.refreshAfterDate = new Date(
       Date.now() + CONFIG.refreshMinutes * 60 * 1e3
     );

@@ -169,11 +169,13 @@ export async function getWidgetData() {
   const weekOldest = formatDate(start);
   const weekNewest = formatDate(end);
   const today = formatDate(now);
+  const upcomingEnd = new Date(now);
+  upcomingEnd.setDate(upcomingEnd.getDate() + CONFIG.daysAhead);
   const baseUrl = CONFIG.apiUrl.replace(/\/events$/, "");
 
   const [events, activities, athlete] = await Promise.all([
     loadJSON(
-      `${baseUrl}/events?oldest=${weekOldest}&newest=${weekNewest}&category=WORKOUT`,
+      `${baseUrl}/events?oldest=${weekOldest}&newest=${formatDate(upcomingEnd)}&category=WORKOUT`,
       key
     ),
     loadJSON(
@@ -193,18 +195,22 @@ export async function getWidgetData() {
     throw new Error("Ошибка получения профиля спортсмена");
   }
 
+  const weekEvents = events.filter(event => {
+    const eventDay = String(event.start_date_local || "").slice(0, 10);
+    return eventDay >= weekOldest && eventDay <= weekNewest;
+  });
   const cyclingActivities = activities.filter(isCyclingActivity);
   const planned = {
-    time: sumMetric(events, event =>
+    time: sumMetric(weekEvents, event =>
       finiteNumber(event.moving_time)
       || sumMetric(
         workoutIntervals(event.workout_doc, athlete.icu_ftp),
         interval => interval.duration
       )
     ),
-    load: sumMetric(events, event => event.icu_training_load),
-    distance: sumMetric(events, event => event.distance),
-    elevation: sumMetric(events, event => event.total_elevation_gain),
+    load: sumMetric(weekEvents, event => event.icu_training_load),
+    distance: sumMetric(weekEvents, event => event.distance),
+    elevation: sumMetric(weekEvents, event => event.total_elevation_gain),
   };
   const completed = {
     time: sumMetric(cyclingActivities, activity => activity.moving_time)
