@@ -6,12 +6,18 @@ async function run() {
     const request = new Request(SCRIPT_URL);
     request.timeoutInterval = 20;
     const source = await request.loadString();
+    const statusCode = request.response
+      ? Number(request.response.statusCode)
+      : NaN;
 
-    if (request.response.statusCode !== 200) {
-      throw new Error(`GitHub вернул HTTP ${request.response.statusCode}`);
+    if (Number.isFinite(statusCode) && statusCode !== 200) {
+      throw new Error(`GitHub вернул HTTP ${statusCode}`);
     }
     if (!source.trim()) {
       throw new Error("GitHub вернул пустой скрипт");
+    }
+    if (!source.includes("Script.complete()")) {
+      throw new Error("GitHub вернул содержимое, не похожее на скрипт виджета");
     }
 
     eval(source);
