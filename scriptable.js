@@ -21,10 +21,8 @@
   var init_config = __esm({
     "src/config.js"() {
       CONFIG = {
-        apiUrl: "https://intervals.icu/api/v1/athlete/0",
         daysAhead: 14,
-        refreshMinutes: 30,
-        keyName: "intervals_api_key"
+        refreshMinutes: 30
       };
     }
   });
@@ -102,8 +100,8 @@
     }
     headers["MCP-Protocol-Version"] = result.protocolVersion;
     await send("notifications/initialized", {}, true);
-    return async (name, args2 = {}) => {
-      const response = await send("tools/call", { name, arguments: args2 });
+    return async (name, args = {}) => {
+      const response = await send("tools/call", { name, arguments: args });
       return readTool(response, name);
     };
   }
@@ -149,105 +147,59 @@
     }
     return total;
   }
-  function durationSeconds(duration) {
-    if (Number.isFinite(duration)) return duration;
-    if (!Number.isFinite(duration?.value)) return null;
-    const unit = String(duration.units || duration.unit || "s").toLowerCase();
-    if (unit.startsWith("min")) return duration.value * 60;
-    if (unit.startsWith("h")) return duration.value * 3600;
-    return duration.value;
-  }
-  function powerTarget(step, ftp) {
-    const resolved = step._power;
-    const power = resolved && (Number.isFinite(resolved.value) || Number.isFinite(resolved.start)) ? { ...resolved, units: "w" } : step.power;
-    if (!power) return null;
-    const value = typeof power.value === "object" && power.value ? power.value : power;
-    const start = value.start ?? value.low ?? value.value;
-    const end = value.end ?? value.high ?? value.value;
-    if (![start, end].every((n) => Number.isFinite(n) && n >= 0)) return null;
-    const units = String(power.units || power.unit || "").toLowerCase();
-    let scale = 1;
-    if (units.includes("ftp")) {
-      if (!Number.isFinite(ftp) || ftp <= 0) return null;
-      scale = !units.includes("%") && Math.max(start, end) <= 1 ? ftp : ftp / 100;
-    } else if (units !== "w" && !units.includes("watt")) {
-      return null;
-    }
-    const mid = (start + end) / 2;
-    return {
-      startWatts: (step.ramp ? start : mid) * scale,
-      endWatts: (step.ramp ? end : mid) * scale
-    };
-  }
-  function workoutIntervals(doc, ftp = doc?.ftp) {
+  function workoutIntervals({ blocks, target }, ftp) {
     const intervals = [];
+    const hasFtp = Number.isFinite(ftp) && ftp > 0;
     let budget = 4096;
-    function visit(steps, depth) {
-      if (!Array.isArray(steps)) return;
-      if (depth > 12) {
-        budget = 0;
-        return;
-      }
-      for (const step of steps) {
+    function visit(items, mode, depth) {
+      if (!Array.isArray(items) || depth > 12) return;
+      for (const block of items) {
         if (--budget < 0) break;
-        if (!step) continue;
-        if (Array.isArray(step.steps)) {
-          const reps = Math.max(1, Math.floor(step.reps) || 1);
-          for (let i = 0; i < reps && budget > 0 && step.steps.length; i++) {
-            visit(step.steps, depth + 1);
+        if (!block) continue;
+        const goal = block.target || mode;
+        if (Array.isArray(block.children)) {
+          if (!block.children.length || depth === 12) continue;
+          const reps = Math.max(1, Math.floor(block.reps) || 1);
+          for (let i = 0; i < reps && budget > 0; i++) {
+            visit(block.children, goal, depth + 1);
           }
-        } else {
-          const duration = durationSeconds(step.duration);
-          if (duration > 0) {
-            const target = powerTarget(step, ftp);
-            const units = step.power?.units || step.power?.unit;
-            intervals.push({ duration, ...target, needsFtp: !target && /ftp/i.test(units) });
-          }
+          continue;
         }
+        if (!Number.isFinite(block.dur) || block.dur <= 0) continue;
+        const power = (!goal || goal === "power") && Number.isFinite(block.power) && block.power >= 0;
+        const watts = power && hasFtp ? block.power * ftp / 100 : null;
+        intervals.push({
+          duration: block.dur,
+          startWatts: watts,
+          endWatts: watts,
+          needsFtp: power && !hasFtp
+        });
       }
     }
-    visit(doc?.steps, 0);
+    visit(blocks, target, 0);
     return intervals;
   }
-  function plannedTime(event) {
-    if (event.moving_time > 0) return event.moving_time;
-    const duration = durationSeconds(event.workout_doc?.duration);
-    if (duration > 0) return duration;
-    return sum(workoutIntervals(event.workout_doc), (step) => step.duration);
-  }
   function totals(items, planned) {
-    const metric = (read) => !planned && !items.length ? 0 : sum(items, read);
+    const metric = (key) => !planned && !items.length ? 0 : sum(items, (item) => item[key]);
     return {
-      time: metric(planned ? plannedTime : (item) => item.moving_time),
-      load: metric((item) => item.icu_training_load),
-      distance: metric((item) => item.distance ?? item.workout_doc?.distance),
-      elevation: metric((item) => item.total_elevation_gain)
+      time: metric("duration"),
+      load: metric("tss"),
+      distance: metric("distance"),
+      elevation: metric("elevation")
     };
   }
-  function isCycling(item) {
-    return typeof item?.type === "string" && /(ride$|cycling|bicycle|biking$)/i.test(item.type);
-  }
-  function day(item) {
-    return String(item.start_date_local || "").slice(0, 10);
-  }
-  function hasId(id) {
-    return id != null && id !== "";
-  }
-  function summarize(dates, events, activities) {
+  function summarize(dates, events, rides) {
     const start = formatDate(dates.weekStart);
     const end = formatDate(dates.weekEnd);
     const today = formatDate(dates.today);
     const horizon = formatDate(dates.horizon);
-    const rides = activities.filter((a) => isCycling(a) && day(a) >= start && day(a) <= today);
-    const sessions = events.filter((e) => isCycling(e) && (!e.category || e.category === "WORKOUT"));
-    const paired = new Set(rides.map((a) => a.paired_event_id).filter(hasId).map(String));
-    const next = sessions.filter((e) => day(e) >= today && day(e) <= horizon && !hasId(e.paired_activity_id) && !paired.has(String(e.id))).sort((a, b) => a.start_date_local.localeCompare(b.start_date_local))[0];
+    const next = events.filter((e) => !e.done && e.date >= today && e.date <= horizon).sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || ""))[0];
     return {
       ...dates,
-      planned: totals(sessions.filter((e) => day(e) >= start && day(e) <= end), true),
-      completed: totals(rides, false),
-      nextWorkout: next ? { ...next, moving_time: plannedTime(next) } : null,
-      intervals: workoutIntervals(next?.workout_doc)
+      planned: totals(events.filter((e) => e.date >= start && e.date <= end), true),
+      completed: totals(rides.filter((r) => r.date >= start && r.date <= today), false),
+      nextWorkout: next || null,
+      intervals: []
     };
   }
   var init_training = __esm({
@@ -262,20 +214,21 @@
   function ride(item, date) {
     return {
       id: item.iid ?? item.id,
-      type: "Ride",
+      date,
+      time: item.time,
+      done: item.done === true || item.completed === true,
       name: item.title || item.name,
-      start_date_local: date,
-      moving_time: scaled(item.durationMin, 60),
-      icu_training_load: item.tss,
+      duration: scaled(item.durationMin, 60),
+      tss: item.tss,
       distance: scaled(item.distanceKm, 1e3),
-      total_elevation_gain: item.elevationM
+      elevation: item.elevationM
     };
   }
   function normalized(text) {
     return String(text || "").toLowerCase().replace(/\s+/g, " ").trim();
   }
   async function pairToday(call, events, rides, today) {
-    const available = events.filter((e) => e.start_date_local.startsWith(today) && !e.paired_activity_id);
+    const available = events.filter((e) => e.date === today && !e.done);
     for (const activity of rides) {
       if (!available.length) break;
       if (activity.date !== today) continue;
@@ -290,38 +243,21 @@
         if (candidates.length === 1) match = candidates[0];
       }
       if (match) {
-        match.paired_activity_id = activity.id || true;
+        match.done = true;
         available.splice(available.indexOf(match), 1);
       }
     }
-  }
-  function toSteps(blocks, target, depth = 0) {
-    if (!Array.isArray(blocks) || depth > 12) return [];
-    return blocks.filter(Boolean).map((block) => {
-      const mode = block.target || target;
-      if (Array.isArray(block.children)) {
-        return { reps: block.reps, steps: toSteps(block.children, mode, depth + 1) };
-      }
-      const step = { duration: block.dur };
-      if (mode && mode !== "power") return step;
-      if (Number.isFinite(block.power)) {
-        step.power = { value: block.power, units: "%ftp" };
-      }
-      return step;
-    });
   }
   async function addChart(call, data) {
     const workout = data.nextWorkout;
     if (!workout?.id) return;
     const [detail, profile] = await Promise.all([
-      call("get_plan_workout", { date: workout.start_date_local.slice(0, 10), iid: workout.id }),
+      call("get_plan_workout", { date: workout.date, iid: workout.id }),
       call("get_athlete_profile").catch(() => null)
     ]);
-    const steps = toSteps(detail.blocks, detail.target);
-    const ftp = profile?.effective?.ftp;
-    data.intervals = workoutIntervals({ steps, ftp });
-    if (!workout.moving_time && data.intervals.length) {
-      workout.moving_time = data.intervals.reduce((sum2, item) => sum2 + item.duration, 0);
+    data.intervals = workoutIntervals(detail, profile?.effective?.ftp);
+    if (!workout.duration && data.intervals.length) {
+      workout.duration = data.intervals.reduce((sum2, item) => sum2 + item.duration, 0);
     }
   }
   async function readBlocks(call, now = /* @__PURE__ */ new Date()) {
@@ -337,19 +273,15 @@
       throw new Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043F\u043B\u0430\u043D \u0438\u043B\u0438 \u0441\u043F\u0438\u0441\u043E\u043A \u043F\u043E\u0435\u0437\u0434\u043E\u043A BLOCKS.");
     }
     const events = [];
-    for (const day2 of plan.days) {
-      for (const workout of day2.workouts || []) {
+    for (const day of plan.days) {
+      for (const workout of day.workouts || []) {
         if (workout.sport !== "cycling") continue;
-        const time = /^\d{2}:\d{2}$/.test(workout.time) ? "T" + workout.time : "";
-        const event = ride(workout, day2.date + time);
-        if (workout.done === true || workout.completed === true) event.paired_activity_id = true;
-        events.push(event);
+        events.push(ride(workout, day.date));
       }
     }
     const rides = log.activities.filter((item) => item.sport === "cycling");
     await pairToday(call, events, rides, today);
     const data = summarize(dates, events, rides.map((item) => ride(item, item.date)));
-    data.source = "BLOCKS";
     try {
       await addChart(call, data);
     } catch (error) {
@@ -398,66 +330,6 @@
     }
   });
 
-  // src/api.js
-  async function loadJSON(url, key) {
-    const request = new Request(url);
-    request.timeoutInterval = 10;
-    request.headers = {
-      Authorization: "Basic " + Data.fromString("API_KEY:" + key).toBase64String()
-    };
-    let data;
-    try {
-      data = await request.loadJSON();
-    } catch {
-    }
-    const status = request.response?.statusCode;
-    if (status === 401 || status === 403) {
-      throw new Error("\u041F\u0440\u043E\u0432\u0435\u0440\u044C \u043A\u043B\u044E\u0447 Intervals.icu \u0438 \u043F\u0440\u0430\u0432\u0430 \u043D\u0430 \u0447\u0442\u0435\u043D\u0438\u0435 \u043A\u0430\u043B\u0435\u043D\u0434\u0430\u0440\u044F \u0438 \u043F\u043E\u0435\u0437\u0434\u043E\u043A.");
-    }
-    if (status && status !== 200) {
-      throw new Error(`Intervals.icu \u0432\u0435\u0440\u043D\u0443\u043B \u043E\u0448\u0438\u0431\u043A\u0443 HTTP ${status}.`);
-    }
-    if (!data) throw new Error("\u041F\u0440\u043E\u0432\u0435\u0440\u044C \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u0438\u043D\u0442\u0435\u0440\u043D\u0435\u0442\u0443 \u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u043E\u0441\u0442\u044C Intervals.icu.");
-    return data;
-  }
-  async function getWidgetData() {
-    const key = Keychain.contains(CONFIG.keyName) && Keychain.get(CONFIG.keyName).trim();
-    if (!key) throw new Error(`\u0412 Keychain \u043D\u0435\u0442 \u043A\u043B\u044E\u0447\u0430 ${CONFIG.keyName}.`);
-    const dates = getDates(/* @__PURE__ */ new Date(), CONFIG.daysAhead);
-    const oldest = formatDate(dates.weekStart);
-    const newest = formatDate(new Date(Math.max(dates.weekEnd, dates.horizon)));
-    const [events, activities] = await Promise.all([
-      loadJSON(
-        `${CONFIG.apiUrl}/events?oldest=${oldest}&newest=${newest}&category=WORKOUT&resolve=true`,
-        key
-      ),
-      loadJSON(
-        `${CONFIG.apiUrl}/activities?oldest=${oldest}&newest=${formatDate(dates.today)}`,
-        key
-      )
-    ]);
-    if (!Array.isArray(events) || !Array.isArray(activities)) {
-      throw new Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043F\u043B\u0430\u043D \u0438\u043B\u0438 \u0441\u043F\u0438\u0441\u043E\u043A \u043F\u043E\u0435\u0437\u0434\u043E\u043A Intervals.icu.");
-    }
-    const data = summarize(dates, events, activities);
-    if (data.intervals.some((step) => step.needsFtp)) {
-      const athlete = await loadJSON(CONFIG.apiUrl, key).catch(() => null);
-      const type = data.nextWorkout.type;
-      const settings = Array.isArray(athlete?.sportSettings) ? athlete.sportSettings : [];
-      const sport = settings.find((s) => s.types?.includes(type)) || settings.find((s) => s.types?.includes("Ride"));
-      const indoor = type === "VirtualRide" && sport?.indoor_ftp;
-      const ftp = indoor || sport?.ftp || athlete?.icu_ftp;
-      if (ftp > 0) data.intervals = workoutIntervals(data.nextWorkout.workout_doc, ftp);
-    }
-    return data;
-  }
-  var init_api = __esm({
-    "src/api.js"() {
-      init_config();
-      init_training();
-    }
-  });
-
   // src/design.js
   function shortDate(date) {
     return `${date.getDate()} ${months[date.getMonth()]}`;
@@ -467,10 +339,10 @@
     return `${first}\u2013${shortDate(end)}`;
   }
   function workoutDay(date, today) {
-    const day2 = date.slice(0, 10);
-    if (day2 === formatDate(today)) return "\u0421\u0435\u0433\u043E\u0434\u043D\u044F";
-    if (day2 === formatDate(shiftDate(today, 1))) return "\u0417\u0430\u0432\u0442\u0440\u0430";
-    const [y, m, d] = day2.split("-").map(Number);
+    const day = date.slice(0, 10);
+    if (day === formatDate(today)) return "\u0421\u0435\u0433\u043E\u0434\u043D\u044F";
+    if (day === formatDate(shiftDate(today, 1))) return "\u0417\u0430\u0432\u0442\u0440\u0430";
+    const [y, m, d] = day.split("-").map(Number);
     const local = new Date(y, m - 1, d);
     const weekday = ["\u0412\u0441", "\u041F\u043D", "\u0412\u0442", "\u0421\u0440", "\u0427\u0442", "\u041F\u0442", "\u0421\u0431"][local.getDay()];
     return `${weekday}, ${shortDate(local)}`;
@@ -540,7 +412,7 @@
       icon.imageSize = new Size(24, 19);
       top.addSpacer(7);
     }
-    label(top, data.source || "Intervals.icu", Font.boldSystemFont(16));
+    label(top, "BLOCKS", Font.boldSystemFont(16));
     top.addSpacer();
     label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(13), C.secondary);
     widget.addSpacer(compact ? 6 : 9);
@@ -561,7 +433,7 @@
       const plan = data.planned[type];
       const line = row(panel, compact ? 24 : 27);
       const caption = column(line);
-      label(caption, type === "load" && data.source === "BLOCKS" ? "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430, TSS" : name, Font.mediumSystemFont(compact ? 11 : 12));
+      label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
       progress(caption, plan, actual);
       line.addSpacer();
       numberCell(
@@ -638,16 +510,16 @@
     badge.setPadding(3, 8, 3, 8);
     badge.backgroundColor = new Color(C.tint);
     badge.cornerRadius = 10;
-    label(badge, workoutDay(workout.start_date_local, data.today), Font.boldSystemFont(11), C.accent);
+    label(badge, workoutDay(workout.date, data.today), Font.boldSystemFont(11), C.accent);
     widget.addSpacer(3);
     const title = String(workout.name || "").replace(/\s+/g, " ").trim();
     const name = label(widget, title || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430", Font.boldSystemFont(compact ? 17 : 19));
     const peak = data.intervals.reduce((max, step) => Math.max(max, step.startWatts ?? 0, step.endWatts ?? 0), 0);
     const details = [];
-    if (workout.moving_time > 0) details.push(formatValue(workout.moving_time, "time"));
-    if (Number.isFinite(workout.icu_training_load)) {
-      const load = formatValue(workout.icu_training_load, "load");
-      details.push(data.source === "BLOCKS" ? `${load} TSS` : `\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430 ${load}`);
+    if (workout.duration > 0) details.push(formatValue(workout.duration, "time"));
+    if (Number.isFinite(workout.tss)) {
+      const load = formatValue(workout.tss, "load");
+      details.push(`${load} TSS`);
     }
     if (peak) details.push(`\u041F\u0438\u043A ${Math.round(peak)} \u0412\u0442`);
     if (details.length) {
@@ -730,7 +602,7 @@
       months = ["\u044F\u043D\u0432", "\u0444\u0435\u0432", "\u043C\u0430\u0440", "\u0430\u043F\u0440", "\u043C\u0430\u044F", "\u0438\u044E\u043D", "\u0438\u044E\u043B", "\u0430\u0432\u0433", "\u0441\u0435\u043D", "\u043E\u043A\u0442", "\u043D\u043E\u044F", "\u0434\u0435\u043A"];
       metrics = [
         ["time", "\u0412\u0440\u0435\u043C\u044F"],
-        ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430"],
+        ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430, TSS"],
         ["distance", "\u0414\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F"],
         ["elevation", "\u041D\u0430\u0431\u043E\u0440 \u0432\u044B\u0441\u043E\u0442\u044B"]
       ];
@@ -741,14 +613,11 @@
   var require_widget = __commonJS({
     "src/widget.js"() {
       init_blocks();
-      init_api();
       init_design();
       async function main() {
         let widget;
         try {
-          const useIntervals = String(args.widgetParameter || "").trim().toLowerCase() === "intervals";
-          const data = useIntervals ? await getWidgetData() : await getBlocksData();
-          widget = createWidget(data);
+          widget = createWidget(await getBlocksData());
         } catch (error) {
           widget = createErrorWidget(error);
         }

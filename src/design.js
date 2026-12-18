@@ -8,7 +8,7 @@ const C = {
 const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 const metrics = [
   ["time", "Время"],
-  ["load", "Нагрузка"],
+  ["load", "Нагрузка, TSS"],
   ["distance", "Дистанция"],
   ["elevation", "Набор высоты"],
 ];
@@ -103,7 +103,7 @@ function addWeek(widget, data, compact) {
     icon.imageSize = new Size(24, 19);
     top.addSpacer(7);
   }
-  label(top, data.source || "Intervals.icu", Font.boldSystemFont(16));
+  label(top, "BLOCKS", Font.boldSystemFont(16));
   top.addSpacer();
   label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(13), C.secondary);
 
@@ -126,7 +126,7 @@ function addWeek(widget, data, compact) {
     const plan = data.planned[type];
     const line = row(panel, compact ? 24 : 27);
     const caption = column(line);
-    label(caption, type === "load" && data.source === "BLOCKS" ? "Нагрузка, TSS" : name, Font.mediumSystemFont(compact ? 11 : 12));
+    label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
     progress(caption, plan, actual);
     line.addSpacer();
     numberCell(line, formatValue(actual, type), width, Font.boldSystemFont(compact ? 13 : 14),
@@ -199,7 +199,7 @@ function addWorkout(widget, data, compact) {
   badge.setPadding(3, 8, 3, 8);
   badge.backgroundColor = new Color(C.tint);
   badge.cornerRadius = 10;
-  label(badge, workoutDay(workout.start_date_local, data.today), Font.boldSystemFont(11), C.accent);
+  label(badge, workoutDay(workout.date, data.today), Font.boldSystemFont(11), C.accent);
   widget.addSpacer(3);
   const title = String(workout.name || "").replace(/\s+/g, " ").trim();
   const name = label(widget, title || "Велотренировка", Font.boldSystemFont(compact ? 17 : 19));
@@ -207,10 +207,10 @@ function addWorkout(widget, data, compact) {
   const peak = data.intervals.reduce((max, step) =>
     Math.max(max, step.startWatts ?? 0, step.endWatts ?? 0), 0);
   const details = [];
-  if (workout.moving_time > 0) details.push(formatValue(workout.moving_time, "time"));
-  if (Number.isFinite(workout.icu_training_load)) {
-    const load = formatValue(workout.icu_training_load, "load");
-    details.push(data.source === "BLOCKS" ? `${load} TSS` : `Нагрузка ${load}`);
+  if (workout.duration > 0) details.push(formatValue(workout.duration, "time"));
+  if (Number.isFinite(workout.tss)) {
+    const load = formatValue(workout.tss, "load");
+    details.push(`${load} TSS`);
   }
   if (peak) details.push(`Пик ${Math.round(peak)} Вт`);
   if (details.length) {

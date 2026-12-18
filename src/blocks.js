@@ -11,13 +11,14 @@ function scaled(value, factor) {
 function ride(item, date) {
   return {
     id: item.iid ?? item.id,
-    type: "Ride",
+    date,
+    time: item.time,
+    done: item.done === true || item.completed === true,
     name: item.title || item.name,
-    start_date_local: date,
-    moving_time: scaled(item.durationMin, 60),
-    icu_training_load: item.tss,
+    duration: scaled(item.durationMin, 60),
+    tss: item.tss,
     distance: scaled(item.distanceKm, 1000),
-    total_elevation_gain: item.elevationM,
+    elevation: item.elevationM,
   };
 }
 
@@ -28,7 +29,7 @@ function normalized(text) {
 // The calendar and activity list do not always have a shared workout ID.
 // Prefer a link, then a confirmed plan title. A ride alone is not proof.
 async function pairToday(call, events, rides, today) {
-  const available = events.filter(e => e.start_date_local.startsWith(today) && !e.paired_activity_id);
+  const available = events.filter(e => e.date === today && !e.done);
   for (const activity of rides) {
     if (!available.length) break;
     if (activity.date !== today) continue;
@@ -43,40 +44,22 @@ async function pairToday(call, events, rides, today) {
       if (candidates.length === 1) match = candidates[0];
     }
     if (match) {
-      match.paired_activity_id = activity.id || true;
+      match.done = true;
       available.splice(available.indexOf(match), 1);
     }
   }
-}
-
-function toSteps(blocks, target, depth = 0) {
-  if (!Array.isArray(blocks) || depth > 12) return [];
-  return blocks.filter(Boolean).map(block => {
-    const mode = block.target || target;
-    if (Array.isArray(block.children)) {
-      return { reps: block.reps, steps: toSteps(block.children, mode, depth + 1) };
-    }
-    const step = { duration: block.dur };
-    if (mode && mode !== "power") return step;
-    if (Number.isFinite(block.power)) {
-      step.power = { value: block.power, units: "%ftp" };
-    }
-    return step;
-  });
 }
 
 async function addChart(call, data) {
   const workout = data.nextWorkout;
   if (!workout?.id) return;
   const [detail, profile] = await Promise.all([
-    call("get_plan_workout", { date: workout.start_date_local.slice(0, 10), iid: workout.id }),
+    call("get_plan_workout", { date: workout.date, iid: workout.id }),
     call("get_athlete_profile").catch(() => null),
   ]);
-  const steps = toSteps(detail.blocks, detail.target);
-  const ftp = profile?.effective?.ftp;
-  data.intervals = workoutIntervals({ steps, ftp });
-  if (!workout.moving_time && data.intervals.length) {
-    workout.moving_time = data.intervals.reduce((sum, item) => sum + item.duration, 0);
+  data.intervals = workoutIntervals(detail, profile?.effective?.ftp);
+  if (!workout.duration && data.intervals.length) {
+    workout.duration = data.intervals.reduce((sum, item) => sum + item.duration, 0);
   }
 }
 
@@ -97,16 +80,12 @@ export async function readBlocks(call, now = new Date()) {
   for (const day of plan.days) {
     for (const workout of day.workouts || []) {
       if (workout.sport !== "cycling") continue;
-      const time = /^\d{2}:\d{2}$/.test(workout.time) ? "T" + workout.time : "";
-      const event = ride(workout, day.date + time);
-      if (workout.done === true || workout.completed === true) event.paired_activity_id = true;
-      events.push(event);
+      events.push(ride(workout, day.date));
     }
   }
   const rides = log.activities.filter(item => item.sport === "cycling");
   await pairToday(call, events, rides, today);
   const data = summarize(dates, events, rides.map(item => ride(item, item.date)));
-  data.source = "BLOCKS";
   try {
     await addChart(call, data);
   } catch (error) {
