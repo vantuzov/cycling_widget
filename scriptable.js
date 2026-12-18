@@ -1,20 +1,27 @@
-(() => {
+var CyclingWidget = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
   var __getOwnPropNames = Object.getOwnPropertyNames;
-  var __esm = (fn, res, err) => function __init() {
-    if (err) throw err[0];
-    try {
-      return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-    } catch (e) {
-      throw err = [e], e;
-    }
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
   };
-  var __commonJS = (cb, mod) => function __require() {
-    try {
-      return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-    } catch (e) {
-      throw mod = 0, e;
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key2 of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key2) && key2 !== except)
+          __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
     }
+    return to;
   };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // src/widget.js
+  var widget_exports = {};
+  __export(widget_exports, {
+    main: () => main
+  });
 
   // src/status.js
   function readinessScores(entry) {
@@ -26,7 +33,7 @@
       mood: entry?.mood,
       prs: entry?.prs
     };
-    return Object.fromEntries(Object.entries(values).filter(([key, n]) => Number.isInteger(n) && (key === "prs" ? n >= 0 && n <= 10 : n >= 1 && n <= 5)));
+    return Object.fromEntries(Object.entries(values).filter(([key2, n]) => Number.isInteger(n) && (key2 === "prs" ? n >= 0 && n <= 10 : n >= 1 && n <= 5)));
   }
   function ridesOn(activities, date) {
     return activities.filter((a) => a.sport === "cycling" && a.date === date && a.id).sort((a, b) => (b.start || "").localeCompare(a.start || ""));
@@ -35,38 +42,35 @@
     const value = ride2?.srpe;
     return Number.isFinite(value) && value >= 1 && value <= 10 ? value : null;
   }
+  var keys = ["recovery", "endurance", "tempo", "threshold", "vo2", "sprint"];
+  var palette = ["#5C8AE6", "#1FA378", "#F0BE1A", "#F47216", "#E95353", "#BA89FF"];
   function zoneColors(profile) {
     const zones = profile?.zones;
     const bounds = profile?.effective?.cycling?.zoneBounds ?? keys.slice(0, -1).map((k) => zones?.[k]?.hi);
     if (!Array.isArray(bounds) || bounds.length !== 5 || !bounds.every((x, i) => Number.isFinite(x) && x > (bounds[i - 1] ?? 0))) return [];
-    return keys.map((key, index) => {
-      const color = zones?.[key]?.vivid;
+    return keys.map((key2, index) => {
+      const color = zones?.[key2]?.vivid;
       return {
         upper: bounds[index] ?? Infinity,
         color: /^#[0-9a-f]{6}$/i.test(color) ? color : palette[index]
       };
     });
   }
-  var keys, palette;
-  var init_status = __esm({
-    "src/status.js"() {
-      keys = ["recovery", "endurance", "tempo", "threshold", "vo2", "sprint"];
-      palette = ["#5C8AE6", "#1FA378", "#F0BE1A", "#F47216", "#E95353", "#BA89FF"];
-    }
-  });
 
   // src/config.js
-  var CONFIG;
-  var init_config = __esm({
-    "src/config.js"() {
-      CONFIG = {
-        daysAhead: 14,
-        refreshMinutes: 30
-      };
-    }
-  });
+  var CONFIG = {
+    daysAhead: 14,
+    refreshMinutes: 30
+  };
 
   // src/mcp.js
+  var ENDPOINT = "https://blocks.zone/api/mcp";
+  var VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+  var TokenError = class extends Error {
+    constructor() {
+      super("BLOCKS \u043D\u0435 \u043F\u0440\u0438\u043D\u044F\u043B \u0442\u043E\u043A\u0435\u043D. \u0417\u0430\u043F\u0443\u0441\u0442\u0438 \u0441\u043A\u0440\u0438\u043F\u0442 \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0432 Scriptable, \u0447\u0442\u043E\u0431\u044B \u0437\u0430\u043C\u0435\u043D\u0438\u0442\u044C \u0435\u0433\u043E.");
+    }
+  };
   function parseJSON(text) {
     try {
       return JSON.parse(text);
@@ -91,7 +95,7 @@
   function readTool(result, name) {
     if (result.isError) throw new Error(`BLOCKS \u043D\u0435 \u0441\u043C\u043E\u0433 \u0432\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u044C ${name}.`);
     const data = result.structuredContent ?? result.content?.filter((item) => item.type === "text").map((item) => parseJSON(item.text)).find((item) => item && typeof item === "object");
-    if (["log_readiness", "log_session_rpe", "set_activity_notes"].includes(name)) {
+    if (["log_readiness", "log_session_rpe"].includes(name)) {
       if (data?.error || data?.ok === false || data?.success === false) {
         throw new Error(`BLOCKS \u043E\u0442\u043A\u043B\u043E\u043D\u0438\u043B \u0437\u0430\u043F\u0440\u043E\u0441 ${name}.`);
       }
@@ -130,8 +134,8 @@
       if (!text) throw new Error("\u041D\u0435\u0442 \u043E\u0442\u0432\u0435\u0442\u0430 \u043E\u0442 BLOCKS. \u041F\u0440\u043E\u0432\u0435\u0440\u044C \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u0438\u043D\u0442\u0435\u0440\u043D\u0435\u0442\u0443.");
       if (method === "initialize") {
         const responseHeaders = request.response?.headers || {};
-        const key = Object.keys(responseHeaders).find((k) => k.toLowerCase() === "mcp-session-id");
-        if (key) headers["Mcp-Session-Id"] = responseHeaders[key];
+        const key2 = Object.keys(responseHeaders).find((k) => k.toLowerCase() === "mcp-session-id");
+        if (key2) headers["Mcp-Session-Id"] = responseHeaders[key2];
       }
       return readReply(text, id);
     }
@@ -150,18 +154,6 @@
       return readTool(response, name);
     };
   }
-  var ENDPOINT, VERSIONS, TokenError;
-  var init_mcp = __esm({
-    "src/mcp.js"() {
-      ENDPOINT = "https://blocks.zone/api/mcp";
-      VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-      TokenError = class extends Error {
-        constructor() {
-          super("BLOCKS \u043D\u0435 \u043F\u0440\u0438\u043D\u044F\u043B \u0442\u043E\u043A\u0435\u043D. \u0417\u0430\u043F\u0443\u0441\u0442\u0438 \u0441\u043A\u0440\u0438\u043F\u0442 \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0432 Scriptable, \u0447\u0442\u043E\u0431\u044B \u0437\u0430\u043C\u0435\u043D\u0438\u0442\u044C \u0435\u0433\u043E.");
-        }
-      };
-    }
-  });
 
   // src/training.js
   function formatDate(date) {
@@ -226,7 +218,7 @@
     return intervals;
   }
   function totals(items, planned) {
-    const metric = (key) => !planned && !items.length ? 0 : sum(items, (item) => item[key]);
+    const metric = (key2) => !planned && !items.length ? 0 : sum(items, (item) => item[key2]);
     return {
       time: metric("duration"),
       load: metric("tss"),
@@ -248,12 +240,9 @@
       intervals: []
     };
   }
-  var init_training = __esm({
-    "src/training.js"() {
-    }
-  });
 
   // src/blocks.js
+  var KEY = "blocks_mcp_token";
   function scaled(value, factor) {
     return Number.isFinite(value) ? Math.round(value * factor) : null;
   }
@@ -379,23 +368,125 @@
     return data;
   }
   async function checkinClient() {
-    if (!config.runsInApp || !Keychain.contains(KEY)) {
+    if (!Keychain.contains(KEY)) {
       throw new Error("\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u0437\u0430\u043F\u0443\u0441\u0442\u0438 \u0441\u043A\u0440\u0438\u043F\u0442 \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0432 Scriptable \u0434\u043B\u044F \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F BLOCKS.");
     }
     return connect(Keychain.get(KEY).trim());
   }
-  var KEY;
-  var init_blocks = __esm({
-    "src/blocks.js"() {
-      init_status();
-      init_config();
-      init_mcp();
-      init_training();
-      KEY = "blocks_mcp_token";
+
+  // src/checkin.js
+  var recoveryValues = [0, 3, 5, 8, 10];
+  var dailyFields = [
+    ["prs", "\u041A\u0430\u043A \u0432\u044B \u0441\u0435\u0431\u044F \u0447\u0443\u0432\u0441\u0442\u0432\u0443\u0435\u0442\u0435 \u0441\u0435\u0433\u043E\u0434\u043D\u044F?", ["\u0423\u0436\u0430\u0441\u043D\u043E", "\u041F\u043B\u043E\u0445\u043E", "\u041D\u043E\u0440\u043C\u0430\u043B\u044C\u043D\u043E", "\u0425\u043E\u0440\u043E\u0448\u043E", "\u0421\u0443\u043F\u0435\u0440"]],
+    ["fatigue", "\u042D\u043D\u0435\u0440\u0433\u0438\u044F", ["\u041D\u0435\u0442 \u0441\u0438\u043B", "\u041C\u0430\u043B\u043E \u0441\u0438\u043B", "\u041D\u043E\u0440\u043C\u0430\u043B\u044C\u043D\u043E", "\u0425\u043E\u0440\u043E\u0448\u043E", "\u041F\u043E\u043B\u043D\u043E \u0441\u0438\u043B"]],
+    ["sleep_quality", "\u0421\u043E\u043D", ["\u0423\u0436\u0430\u0441\u043D\u043E", "\u041F\u043B\u043E\u0445\u043E", "\u041D\u043E\u0440\u043C\u0430\u043B\u044C\u043D\u043E", "\u0425\u043E\u0440\u043E\u0448\u043E", "\u041E\u0442\u043B\u0438\u0447\u043D\u043E"]],
+    ["soreness", "\u041C\u044B\u0448\u0446\u044B", ["\u0421\u0438\u043B\u044C\u043D\u043E \u0431\u043E\u043B\u044F\u0442", "\u0411\u043E\u043B\u044F\u0442", "\u0417\u0430\u0431\u0438\u0442\u044B", "\u041D\u043E\u0440\u043C\u0430\u043B\u044C\u043D\u043E", "\u0421\u0432\u0435\u0436\u0438\u0435"]],
+    ["stress", "\u0421\u0442\u0440\u0435\u0441\u0441", ["\u0417\u0430\u0448\u043A\u0430\u043B\u0438\u0432\u0430\u0435\u0442", "\u0421\u0438\u043B\u044C\u043D\u044B\u0439", "\u0423\u043C\u0435\u0440\u0435\u043D\u043D\u044B\u0439", "\u041D\u0435\u0431\u043E\u043B\u044C\u0448\u043E\u0439", "\u041D\u0435\u0442"]],
+    ["mood", "\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043D\u0438\u0435", ["\u041F\u043B\u043E\u0445\u043E\u0435", "\u0412\u044F\u043B\u043E\u0435", "\u041D\u043E\u0440\u043C\u0430\u043B\u044C\u043D\u043E\u0435", "\u0425\u043E\u0440\u043E\u0448\u0435\u0435", "\u041E\u0442\u043B\u0438\u0447\u043D\u043E\u0435"]]
+  ];
+  var key = () => "cycling.checkin." + Script.name();
+  function load() {
+    try {
+      const state = JSON.parse(Keychain.get(key()));
+      if (state.date === formatDate(/* @__PURE__ */ new Date())) return state;
+    } catch {
     }
-  });
+    return null;
+  }
+  function save(state) {
+    state.updated = Date.now();
+    Keychain.set(key(), JSON.stringify(state));
+  }
+  function rememberDashboard(data) {
+    const snapshot = {
+      date: formatDate(data.today),
+      scores: data.scores,
+      rides: data.todayRides.map(({ id, name, start, srpe }) => ({ id, name, start, srpe }))
+    };
+    if (activeScreen()?.page === "plan") return;
+    save(snapshot);
+  }
+  function activeScreen() {
+    const state = load();
+    if (!state?.page || Date.now() - state.updated > 10 * 6e4) return null;
+    return state;
+  }
+  async function handleAction(id, client = checkinClient) {
+    const state = load();
+    if (!state) return;
+    const [action, field, raw] = id.split(":");
+    if (action === "home") {
+      save({ date: state.date, scores: state.scores, rides: state.rides });
+      return;
+    }
+    if (["before", "after", "plan"].includes(action)) {
+      save({
+        date: state.date,
+        scores: state.scores,
+        rides: state.rides,
+        page: action,
+        draft: { ...state.scores },
+        index: 0
+      });
+      return;
+    }
+    if (!activeScreen()) return;
+    delete state.error;
+    const n = Number(raw);
+    if (state.page === "before" && action === "pick") {
+      const valid = field === "prs" ? recoveryValues.includes(n) : dailyFields.some(([key2]) => key2 === field) && n >= 1 && n <= 5;
+      if (!valid || !Number.isInteger(n)) return;
+      if (state.draft[field] === n && state.scores[field] !== n) {
+        if (state.scores[field] == null) delete state.draft[field];
+        else state.draft[field] = state.scores[field];
+      } else state.draft[field] = n;
+      save(state);
+      return;
+    }
+    if (state.page === "after" && action === "next" && state.rides.length) {
+      state.index = (state.index + 1) % state.rides.length;
+      save(state);
+      return;
+    }
+    let name, params;
+    if (state.page === "before" && id === "submit") {
+      const changes = Object.entries(state.draft).filter(([k, v]) => state.scores[k] !== v);
+      if (!changes.length) return;
+      name = "log_readiness";
+      params = { items: [{ date: state.date, ...Object.fromEntries(changes) }] };
+    } else if (state.page === "after" && action === "rpe" && Number.isInteger(n) && n >= 1 && n <= 10) {
+      const ride2 = state.rides[state.index];
+      if (!ride2?.id || field !== encodeURIComponent(ride2.id)) return;
+      name = "log_session_rpe";
+      params = { activity_id: ride2.id, srpe: n };
+    } else return;
+    try {
+      const call = await client();
+      await call(name, params);
+      if (name === "log_readiness") state.scores = state.draft;
+      else state.rides[state.index].srpe = n;
+      delete state.page;
+    } catch {
+      state.error = "\u041D\u0435\u0442 \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u0438\u044F \u043E\u0442 BLOCKS";
+    }
+    save(state);
+  }
 
   // src/design.js
+  var C = {
+    background: "#0D1116",
+    panel: "#192028",
+    line: "#333F49",
+    text: "#F5F7FA",
+    secondary: "#B1BDCA",
+    accent: "#BEF56D",
+    tint: "#253423"
+  };
+  var months = ["\u044F\u043D\u0432", "\u0444\u0435\u0432", "\u043C\u0430\u0440", "\u0430\u043F\u0440", "\u043C\u0430\u044F", "\u0438\u044E\u043D", "\u0438\u044E\u043B", "\u0430\u0432\u0433", "\u0441\u0435\u043D", "\u043E\u043A\u0442", "\u043D\u043E\u044F", "\u0434\u0435\u043A"];
+  var plannedMetrics = [
+    ["time", "\u0412\u0440\u0435\u043C\u044F"],
+    ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430, TSS"]
+  ];
   function shortDate(date) {
     return `${date.getDate()} ${months[date.getMonth()]}`;
   }
@@ -498,13 +589,12 @@
     totals2.addSpacer();
     stat("elevation", "\u041D\u0430\u0431\u043E\u0440 \u0432\u044B\u0441\u043E\u0442\u044B", "mountain.2.fill");
   }
-  function actionURL(action) {
-    const url = URLScheme.forRunningScript();
-    return url + (url.includes("?") ? "&" : "?") + "cyclingAction=" + action;
+  function tap(stack, title, id) {
+    if (typeof stack.setAction === "function") stack.setAction(title, { id });
   }
   function checkinButton(parent, action, title, symbol, active, done) {
     const button = row(parent);
-    button.url = actionURL(action);
+    tap(button, title, action);
     button.setPadding(6, 9, 6, 9);
     button.cornerRadius = 13;
     button.backgroundColor = new Color(active ? C.accent : done ? C.tint : C.panel);
@@ -518,12 +608,13 @@
     }
     label(button, title, Font.semiboldSystemFont(12), color);
   }
-  function addWeek(widget, data, compact) {
+  function addWeek(widget, data, compact, showPlan) {
     const top = row(widget);
     const before = Object.keys(data.scores).length > 0;
     const pending = data.todayRides.some((ride2) => !rating(ride2));
     const score = rating(data.todayRides[0]);
-    checkinButton(top, "before", "\u0414\u043E \u0441\u0442\u0430\u0440\u0442\u0430", "sun.max.fill", !before && !data.todayRides.length, before);
+    if (showPlan) checkinButton(top, "home", "\u041D\u0430\u0437\u0430\u0434", "chevron.left", true, false);
+    else checkinButton(top, "before", "\u0414\u043E \u0441\u0442\u0430\u0440\u0442\u0430", "sun.max.fill", !before && !data.todayRides.length, before);
     top.addSpacer(6);
     checkinButton(
       top,
@@ -603,7 +694,7 @@
   function addResult(widget, data) {
     const ride2 = data.todayRides[0];
     const heading = row(widget);
-    heading.url = actionURL("after");
+    tap(heading, "\u041E\u0446\u0435\u043D\u0438\u0442\u044C \u043F\u043E\u0435\u0437\u0434\u043A\u0443", "after");
     label(heading, "\u041F\u041E\u0415\u0417\u0414\u041A\u0410 \u0421\u0415\u0413\u041E\u0414\u041D\u042F", Font.boldSystemFont(10), C.secondary);
     heading.addSpacer();
     const score = rating(ride2);
@@ -627,7 +718,7 @@
     line.addSpacer();
     const workout = data.nextWorkout;
     if (workout) {
-      next.url = actionURL("plan");
+      tap(next, "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u043F\u043B\u0430\u043D", "plan");
       label(line, workoutDay(workout.date, data.today) + "  \u203A", Font.semiboldSystemFont(11), C.accent);
     }
     next.addSpacer(2);
@@ -672,8 +763,8 @@
     const details = [];
     if (workout.duration > 0) details.push(formatValue(workout.duration, "time"));
     if (Number.isFinite(workout.tss)) {
-      const load = formatValue(workout.tss, "load");
-      details.push(`${load} TSS`);
+      const load2 = formatValue(workout.tss, "load");
+      details.push(`${load2} TSS`);
     }
     if (Number.isFinite(workout.carbsGrams)) {
       const grams = String(workout.carbsGrams).replace(".", ",");
@@ -718,7 +809,7 @@
     const compact = Math.min(screen.width, screen.height) <= 375;
     const inset = compact ? 12 : 15;
     widget.setPadding(inset, inset, inset, inset);
-    addWeek(widget, data, compact);
+    addWeek(widget, data, compact, showPlan);
     widget.addSpacer(compact ? 9 : 12);
     const anotherToday = data.nextWorkout?.date === formatDate(data.today);
     if (!showPlan && data.todayRides.length && !anotherToday) addResult(widget, data);
@@ -744,239 +835,150 @@
     widget.refreshAfterDate = new Date(Date.now() + 10 * 6e4);
     return widget;
   }
-  var C, months, plannedMetrics;
-  var init_design = __esm({
-    "src/design.js"() {
-      init_status();
-      init_config();
-      init_training();
-      C = {
-        background: "#0D1116",
-        panel: "#192028",
-        line: "#333F49",
-        text: "#F5F7FA",
-        secondary: "#B1BDCA",
-        accent: "#BEF56D",
-        tint: "#253423"
-      };
-      months = ["\u044F\u043D\u0432", "\u0444\u0435\u0432", "\u043C\u0430\u0440", "\u0430\u043F\u0440", "\u043C\u0430\u044F", "\u0438\u044E\u043D", "\u0438\u044E\u043B", "\u0430\u0432\u0433", "\u0441\u0435\u043D", "\u043E\u043A\u0442", "\u043D\u043E\u044F", "\u0434\u0435\u043A"];
-      plannedMetrics = [
-        ["time", "\u0412\u0440\u0435\u043C\u044F"],
-        ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430, TSS"]
-      ];
-    }
-  });
-
-  // src/checkin.js
-  async function choose(title, message, choices) {
-    const alert = new Alert();
-    alert.title = title;
-    alert.message = message;
-    for (const choice of choices) alert.addAction(choice);
-    alert.addCancelAction("\u041E\u0442\u043C\u0435\u043D\u0430");
-    return alert.presentAlert();
+  function control(parent, title, id, width, height, selected, size = 15) {
+    const box = row(parent);
+    box.size = new Size(width, height);
+    box.backgroundColor = new Color(selected ? C.accent : C.panel);
+    box.cornerRadius = Math.min(12, height / 3);
+    box.addSpacer();
+    label(box, title, Font.boldSystemFont(size), selected ? C.background : C.text);
+    box.addSpacer();
+    if (id) tap(box, title, id);
   }
-  async function notice(title, message) {
-    const alert = new Alert();
-    alert.title = title;
-    alert.message = message;
-    alert.addAction("\u041E\u041A");
-    await alert.presentAlert();
-  }
-  async function form(before, title, initial = {}) {
-    const scores = { ...initial };
-    const table = new UITable();
-    table.showSeparators = true;
-    let review = false;
-    function row2(height) {
-      const item = new UITableRow();
-      item.height = height;
-      item.dismissOnSelect = false;
-      table.addRow(item);
-      return item;
-    }
-    function scale(key, title2, start, end, names) {
-      const line = row2(46);
-      if (title2) line.addText(title2).widthWeight = 35;
-      for (let n = start; n <= end; n++) {
-        const text = names ? names[n] : String(n);
-        const button = line.addButton(scores[key] === n ? "\u25CF" + text : text);
-        button.centerAligned();
-        button.widthWeight = title2 ? 13 : 20;
-        button.dismissOnTap = false;
-        button.onTap = () => {
-          if (scores[key] === n) delete scores[key];
-          else scores[key] = n;
-          draw();
-          table.reload();
-        };
+  function createCheckin(state) {
+    const widget = new ListWidget();
+    widget.backgroundColor = new Color(C.background);
+    widget.setPadding(13, 14, 13, 14);
+    widget.refreshAfterDate = new Date(Date.now() + 10 * 6e4);
+    if (state.page === "before") {
+      renderDaily(widget, state);
+    } else {
+      const top = row(widget);
+      control(top, "\u2039 \u041D\u0430\u0437\u0430\u0434", "home", 72, 29, false, 13);
+      top.addSpacer();
+      label(top, "\u041F\u041E\u0421\u041B\u0415 \u041F\u041E\u0415\u0417\u0414\u041A\u0418", Font.boldSystemFont(11), C.secondary);
+      const ride2 = state.rides[state.index];
+      if (!ride2) {
+        widget.addSpacer();
+        label(widget, "\u0421\u0435\u0433\u043E\u0434\u043D\u044F \u043F\u043E\u043A\u0430 \u043D\u0435\u0442 \u043F\u043E\u0435\u0437\u0434\u043E\u043A", Font.boldSystemFont(18));
+        widget.addSpacer(6);
+        label(widget, "\u041E\u0431\u043D\u043E\u0432\u0438 \u043F\u043E\u0441\u043B\u0435 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0430\u0446\u0438\u0438 \u0441 BLOCKS.", Font.mediumSystemFont(12), C.secondary);
+        widget.addSpacer();
+        control(row(widget), "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C", "home", 110, 36, true);
+        return widget;
       }
-    }
-    function draw() {
-      table.removeAllRows();
-      row2(70).addText(title, before ? "1 \u2014 \u043F\u043B\u043E\u0445\u043E, 5 \u2014 \u043E\u0442\u043B\u0438\u0447\u043D\u043E. \u041C\u044B\u0448\u0446\u044B 5 \u2014 \u0431\u0435\u0437 \u0431\u043E\u043B\u0438." : "\u0423\u0441\u0438\u043B\u0438\u0435 \u0437\u0430 \u0432\u0441\u044E \u043F\u043E\u0435\u0437\u0434\u043A\u0443 \u043E\u0442 1 \u0434\u043E 10. 10 \u2014 \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C.");
-      if (before) {
-        for (const [key, name] of daily) scale(key, name, 1, 5);
-        row2(54).addText("\u0412\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0435", "0 \u2014 \u0441\u043E\u0432\u0441\u0435\u043C \u043D\u0435\u0442 \u0441\u0438\u043B, 10 \u2014 \u043F\u043E\u043B\u043D\u043E\u0441\u0442\u044C\u044E \u0432\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u043B\u0441\u044F");
-        scale("prs", "", 0, 5);
-        scale("prs", "", 6, 10);
-      } else {
-        scale("srpe", "", 1, 5);
-        scale("srpe", "", 6, 10);
-        row2(54).addText("\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u043E", "\u041D\u043E\u0433\u0438 1 \u2014 \u0442\u044F\u0436\u0451\u043B\u044B\u0435, 5 \u2014 \u0441\u0432\u0435\u0436\u0438\u0435");
-        scale("legs", "\u041D\u043E\u0433\u0438", 1, 5);
-        row2(38).addText("\u041F\u043E\u043B\u0443\u0447\u0438\u043B\u043E\u0441\u044C \u0432\u044B\u043F\u043E\u043B\u043D\u0438\u0442\u044C \u0437\u0430\u0434\u0430\u043D\u0438\u0435?");
-        scale("completed", "", 0, 2, completion);
+      widget.addSpacer();
+      label(widget, ride2.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430", Font.boldSystemFont(19));
+      const meta = row(widget);
+      label(
+        meta,
+        [ride2.start, rating(ride2) ? "RPE " + ride2.srpe : "\u0421\u0435\u0433\u043E\u0434\u043D\u044F"].filter(Boolean).join("  \xB7  "),
+        Font.mediumSystemFont(13),
+        C.secondary
+      );
+      if (state.rides.length > 1) {
+        meta.addSpacer();
+        control(meta, "\u0414\u0440\u0443\u0433\u0430\u044F \u043F\u043E\u0435\u0437\u0434\u043A\u0430 \u203A", "next", 125, 29, false, 12);
       }
-      const next = row2(58);
-      next.addText("\u041F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u043E\u0442\u0432\u0435\u0442\u044B  \u203A", "\u041E\u0442\u043F\u0440\u0430\u0432\u043A\u0430 \u043F\u043E\u0441\u043B\u0435 \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u0438\u044F");
-      next.dismissOnSelect = true;
-      next.onSelect = () => {
-        review = true;
-      };
-    }
-    draw();
-    await table.present();
-    return review ? scores : null;
-  }
-  async function beforeRide(call, date) {
-    const response = await call("get_readiness_today", { date });
-    const entry = response.entry || {};
-    const initial = readinessScores(entry);
-    const title = "\u0414\u043E \u0441\u0442\u0430\u0440\u0442\u0430 \xB7 " + date;
-    const scores = await form(true, title, initial);
-    if (!scores) return;
-    const changes = Object.fromEntries(Object.entries(scores).filter(([key, n]) => initial[key] !== n));
-    const summary = [...daily, ["prs", "\u0412\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0435"]].filter(([key]) => key in changes).map(([key, label2]) => `${label2} \u2014 ${changes[key]}/${key === "prs" ? 10 : 5}`);
-    if (changes.soreness <= 3) {
-      const areas = ["\u041D\u043E\u0433\u0438", "\u0412\u0435\u0440\u0445 \u0442\u0435\u043B\u0430", "\u0412\u0441\u0451 \u0442\u0435\u043B\u043E"];
-      const index = await choose("\u0413\u0434\u0435 \u043E\u0449\u0443\u0449\u0430\u0435\u0442\u0441\u044F \u0434\u0438\u0441\u043A\u043E\u043C\u0444\u043E\u0440\u0442?", "", areas);
-      if (index < 0) return;
-      changes.soreness_where = ["legs", "upper", "all"][index];
-      summary.push(areas[index]);
-    }
-    const alert = new Alert();
-    alert.title = title;
-    alert.message = summary.length ? summary.join("\n") : "\u041E\u0446\u0435\u043D\u043A\u0438 \u0431\u0435\u0437 \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0439";
-    alert.addTextField("\u041A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0439 \u0437\u0430 \u0434\u0435\u043D\u044C (\u043D\u0435\u043E\u0431\u044F\u0437\u0430\u0442\u0435\u043B\u044C\u043D\u043E)", "");
-    alert.addAction("\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u0432 BLOCKS");
-    alert.addCancelAction("\u041E\u0442\u043C\u0435\u043D\u0430");
-    if (await alert.presentAlert() < 0) return;
-    const note = alert.textFieldValue(0).trim();
-    if (note) changes.note = [entry.note, note].filter(Boolean).join("\n");
-    if (!Object.keys(changes).length) return notice("\u0411\u0435\u0437 \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0439", "\u041D\u043E\u0432\u044B\u0445 \u043E\u0442\u0432\u0435\u0442\u043E\u0432 \u043D\u0435\u0442.");
-    if (formatDate(/* @__PURE__ */ new Date()) !== date) throw new Error("\u0414\u0430\u0442\u0430 \u0438\u0437\u043C\u0435\u043D\u0438\u043B\u0430\u0441\u044C. \u041E\u0442\u043A\u0440\u043E\u0439 \u0447\u0435\u043A-\u0438\u043D \u0437\u0430\u043D\u043E\u0432\u043E.");
-    await call("log_readiness", { items: [{ date, ...changes }] });
-    await notice("\u0427\u0435\u043A-\u0438\u043D \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D", "\u041E\u0446\u0435\u043D\u043A\u0438 \u0437\u0430 " + date + " \u043E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u044B \u0432 BLOCKS.");
-  }
-  function rideTitle(ride2) {
-    return [
-      ride2.date,
-      ride2.start,
-      ride2.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430",
-      ride2.durationMin > 0 ? Math.round(ride2.durationMin) + " \u043C\u0438\u043D" : "",
-      rating(ride2) ? "RPE " + rating(ride2) : ""
-    ].filter(Boolean).join(" \xB7 ");
-  }
-  async function afterRide(call, now) {
-    const today = formatDate(now);
-    const yesterday = formatDate(shiftDate(now, -1));
-    const log = await call("list_activities", { from: yesterday, to: today, limit: 100 });
-    const rides = [...ridesOn(log.activities, today), ...ridesOn(log.activities, yesterday)];
-    if (!rides.length) return notice("\u041F\u043E\u0435\u0437\u0434\u043E\u043A \u043F\u043E\u043A\u0430 \u043D\u0435\u0442", "\u0414\u043E\u0436\u0434\u0438\u0441\u044C \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0430\u0446\u0438\u0438 \u043F\u043E\u0435\u0437\u0434\u043A\u0438 \u0441 BLOCKS.");
-    const index = await choose("\u041A\u0430\u043A\u0443\u044E \u043F\u043E\u0435\u0437\u0434\u043A\u0443 \u043E\u0446\u0435\u043D\u0438\u0442\u044C?", "\u0421\u0435\u0433\u043E\u0434\u043D\u044F \u0438 \u0432\u0447\u0435\u0440\u0430", rides.map(rideTitle));
-    if (index < 0) return;
-    const ride2 = rides[index];
-    const original = rating(ride2);
-    const scores = await form(false, ride2.name || "\u041F\u043E\u0441\u043B\u0435 \u043F\u043E\u0435\u0437\u0434\u043A\u0438", original ? { srpe: original } : {});
-    if (!scores) return;
-    if (!scores.srpe) return notice("\u041D\u0435\u0442 \u043E\u0446\u0435\u043D\u043A\u0438 RPE", "\u041D\u0438\u0447\u0435\u0433\u043E \u043D\u0435 \u043E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E. \u0412\u044B\u0431\u0435\u0440\u0438 \u0443\u0441\u0438\u043B\u0438\u0435 \u043E\u0442 1 \u0434\u043E 10.");
-    const notes = [];
-    if (scores.legs) notes.push(`\u041D\u043E\u0433\u0438 \u2014 ${scores.legs}/5`);
-    if (scores.completed != null) notes.push("\u0417\u0430\u0434\u0430\u043D\u0438\u0435 \u0432\u044B\u043F\u043E\u043B\u043D\u0435\u043D\u043E \u2014 " + completion[scores.completed]);
-    const alert = new Alert();
-    alert.title = `RPE ${scores.srpe}/10`;
-    alert.message = [rideTitle(ride2), ...notes, "\u0414\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u0435\u043B\u044C\u043D\u044B\u0435 \u043E\u0442\u0432\u0435\u0442\u044B \u043C\u043E\u0436\u043D\u043E \u0434\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0432 Coach read."].join("\n");
-    alert.addTextField("\u041A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0439 (\u043D\u0435\u043E\u0431\u044F\u0437\u0430\u0442\u0435\u043B\u044C\u043D\u043E)", "");
-    alert.addAction("\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u0442\u043E\u043B\u044C\u043A\u043E RPE");
-    alert.addAction("\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C RPE \u0438 \u0434\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u044C Coach read");
-    alert.addCancelAction("\u041E\u0442\u043C\u0435\u043D\u0430");
-    const choice = await alert.presentAlert();
-    if (choice < 0) return;
-    const note = alert.textFieldValue(0).trim();
-    if (note) notes.push(note);
-    const changed = scores.srpe !== original;
-    if (changed) await call("log_session_rpe", { activity_id: ride2.id, srpe: scores.srpe });
-    const append = choice === 1 && notes.length > 0;
-    if (append) {
-      try {
-        await call("set_activity_notes", {
-          id: ride2.id,
-          append: true,
-          notes: "\u0427\u0435\u043A-\u0438\u043D \u0441\u043F\u043E\u0440\u0442\u0441\u043C\u0435\u043D\u0430 \xB7 " + notes.join(" \xB7 ")
-        });
-      } catch {
-        return notice("RPE \u0441\u043E\u0445\u0440\u0430\u043D\u0451\u043D", "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C \u043A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u044F. \u041F\u0440\u043E\u0432\u0435\u0440\u044C Coach read \u0432 BLOCKS.");
+      widget.addSpacer();
+      label(widget, "\u041D\u0430\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u0442\u044F\u0436\u0435\u043B\u043E \u0431\u044B\u043B\u043E?", Font.boldSystemFont(17));
+      widget.addSpacer(4);
+      label(widget, "RPE   \xB7   1 \u2014 \u043B\u0435\u0433\u043A\u043E, 10 \u2014 \u043C\u0430\u043A\u0441\u0438\u043C\u0443\u043C", Font.mediumSystemFont(13), C.secondary);
+      widget.addSpacer(12);
+      for (const first of [1, 6]) {
+        const numbers = row(widget);
+        for (let n = first; n < first + 5; n++) {
+          if (n !== first) numbers.addSpacer();
+          control(numbers, String(n), `rpe:${encodeURIComponent(ride2.id)}:${n}`, 47, 45, rating(ride2) === n, 19);
+        }
+        widget.addSpacer(7);
       }
+      widget.addSpacer();
+      label(widget, state.error || "\u041D\u0430\u0436\u043C\u0438 \u0447\u0438\u0441\u043B\u043E, \u0447\u0442\u043E\u0431\u044B \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C \u0432 BLOCKS", Font.mediumSystemFont(12), C.secondary);
     }
-    await notice(
-      changed || append ? "\u0413\u043E\u0442\u043E\u0432\u043E" : "\u0411\u0435\u0437 \u0438\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0439",
-      `RPE ${scores.srpe}/10` + (append ? " \xB7 \u041A\u043E\u043C\u043C\u0435\u043D\u0442\u0430\u0440\u0438\u0439 \u0434\u043E\u0431\u0430\u0432\u043B\u0435\u043D \u0432 Coach read" : "")
-    );
+    return widget;
   }
-  async function runCheckin(call, action) {
-    if (!config.runsInApp || config.runsInWidget) return;
-    const now = /* @__PURE__ */ new Date();
-    if (action === "before") await beforeRide(call, formatDate(now));
-    if (action === "after") await afterRide(call, now);
-  }
-  var daily, completion;
-  var init_checkin = __esm({
-    "src/checkin.js"() {
-      init_training();
-      init_status();
-      daily = [
-        ["sleep_quality", "\u0421\u043E\u043D"],
-        ["fatigue", "\u042D\u043D\u0435\u0440\u0433\u0438\u044F"],
-        ["soreness", "\u041C\u044B\u0448\u0446\u044B"],
-        ["stress", "\u0421\u043F\u043E\u043A\u043E\u0439\u0441\u0442\u0432\u0438\u0435"],
-        ["mood", "\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043D\u0438\u0435"]
-      ];
-      completion = ["\u041D\u0435\u0442", "\u0427\u0430\u0441\u0442\u0438\u0447\u043D\u043E", "\u0414\u0430"];
+  var swatches = [
+    ["#FCE6E5", "#B21B19"],
+    ["#FDEEDF", "#A74A03"],
+    ["#FCF3D9", "#886100"],
+    ["#EEF4DC", "#506B09"],
+    ["#E1F4ED", "#006A59"]
+  ];
+  function renderDaily(widget, state) {
+    const screen = Device.screenSize();
+    const small = Math.min(screen.width, screen.height) <= 375;
+    widget.setPadding(12, 11, 13, 11);
+    widget.backgroundColor = new Color("#E4E9ED");
+    const count = dailyFields.filter(([key2]) => Number.isInteger(state.draft[key2])).length;
+    for (const [field, title, labels] of dailyFields) {
+      const first = field === "prs";
+      const line = row(widget);
+      label(line, title, Font.boldSystemFont(first ? 14 : 11), "#182124");
+      line.addSpacer();
+      if (first) label(line, count + "/6", Font.mediumSystemFont(12), "#526164");
+      widget.addSpacer(3);
+      const choices = row(widget);
+      const value = state.draft[field];
+      const current = first ? Math.round(value * 4 / 10) : value - 1;
+      labels.forEach((text, i) => {
+        if (i) choices.addSpacer();
+        const n = first ? recoveryValues[i] : i + 1;
+        const selected = current === i;
+        const [bg, ink] = swatches[i];
+        const option = row(choices);
+        option.size = new Size(small ? 53 : 59, small ? 25 : 27);
+        option.backgroundColor = new Color(selected ? ink : bg);
+        option.cornerRadius = 8;
+        option.addSpacer();
+        const size = text.length >= 11 ? small ? 7.6 : 8.3 : text.length >= 9 ? small ? 8.4 : 9.2 : 10;
+        const answer = label(
+          option,
+          text,
+          Font.semiboldSystemFont(size),
+          selected ? "#FFFFFF" : ink
+        );
+        answer.minimumScaleFactor = 0.72;
+        option.addSpacer();
+        tap(option, title + " \u2014 " + text, `pick:${field}:${n}`);
+      });
+      widget.addSpacer();
     }
-  });
+    const bottom = row(widget);
+    control(bottom, "\u041D\u0430\u0437\u0430\u0434", "home", 61, 28, false, 11);
+    bottom.addSpacer();
+    const changed = dailyFields.some(([key2]) => state.draft[key2] !== state.scores[key2]);
+    if (state.error) label(bottom, "\u041E\u0448\u0438\u0431\u043A\u0430 \u0441\u0432\u044F\u0437\u0438", Font.mediumSystemFont(10), "#B21B19");
+    bottom.addSpacer();
+    control(bottom, "\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C", changed ? "submit" : null, 112, 28, changed, 12);
+  }
 
   // src/widget.js
-  var require_widget = __commonJS({
-    "src/widget.js"() {
-      init_blocks();
-      init_design();
-      init_checkin();
-      async function main() {
-        const action = config.runsInApp && !config.runsInWidget ? args.queryParameters?.cyclingAction : null;
-        try {
-          if (action === "before" || action === "after") {
-            try {
-              await runCheckin(await checkinClient(), action);
-            } catch (error) {
-              await notice("\u041F\u0440\u043E\u0432\u0435\u0440\u044C \u0447\u0435\u043A-\u0438\u043D \u0432 BLOCKS", error.message || "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u0438\u0435.");
-            }
-            return;
-          }
-          let widget;
-          try {
-            widget = createWidget(await getBlocksData(), action === "plan");
-          } catch (error) {
-            widget = createErrorWidget(error);
-          }
-          if (config.runsInWidget) Script.setWidget(widget);
-          else await widget.presentLarge();
-        } finally {
-          Script.complete();
-        }
+  async function main() {
+    try {
+      if (args.widgetAction?.id) {
+        await handleAction(args.widgetAction.id);
+        return;
       }
-      main();
+      let widget;
+      try {
+        const screen = config.runsInWidget && activeScreen();
+        if (screen && screen.page !== "plan") {
+          widget = createCheckin(screen);
+        } else {
+          const data = await getBlocksData();
+          if (config.runsInWidget) rememberDashboard(data);
+          widget = createWidget(data, screen?.page === "plan");
+        }
+      } catch (error) {
+        widget = createErrorWidget(error);
+      }
+      if (config.runsInWidget) Script.setWidget(widget);
+      else await widget.presentLarge();
+    } finally {
+      Script.complete();
     }
-  });
-  require_widget();
+  }
+  return __toCommonJS(widget_exports);
 })();
+CyclingWidget.main();

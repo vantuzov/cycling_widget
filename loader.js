@@ -20,7 +20,7 @@ async function run() {
       throw new Error("GitHub вернул содержимое, не похожее на скрипт виджета");
     }
 
-    eval(source);
+    await eval(source);
   } catch (error) {
     const widget = new ListWidget();
     widget.backgroundColor = new Color("#111318");
@@ -42,4 +42,4 @@ async function run() {
   }
 }
 
-run();
+await run();

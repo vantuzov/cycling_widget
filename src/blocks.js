@@ -144,7 +144,7 @@ export async function getBlocksData() {
 }
 
 export async function checkinClient() {
-  if (!config.runsInApp || !Keychain.contains(KEY)) {
+  if (!Keychain.contains(KEY)) {
     throw new Error("Сначала запусти скрипт вручную в Scriptable для подключения BLOCKS.");
   }
   return connect(Keychain.get(KEY).trim());

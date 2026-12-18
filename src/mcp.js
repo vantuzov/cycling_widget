@@ -40,7 +40,7 @@ function readTool(result, name) {
     .map(item => parseJSON(item.text))
     .find(item => item && typeof item === "object");
   // Some MCP writes return a text acknowledgement rather than a JSON document.
-  if (["log_readiness", "log_session_rpe", "set_activity_notes"].includes(name)) {
+  if (["log_readiness", "log_session_rpe"].includes(name)) {
     if (data?.error || data?.ok === false || data?.success === false) {
       throw new Error(`BLOCKS отклонил запрос ${name}.`);
     }

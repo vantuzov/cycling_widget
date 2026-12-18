@@ -6,6 +6,8 @@ async function build() {
     bundle: true,
     platform: "browser",
     format: "iife",
+    globalName: "CyclingWidget",
+    footer: { js: "CyclingWidget.main();" },
     target: "es2020",
     outfile: "scriptable.js",
   });
