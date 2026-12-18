@@ -1,355 +1,271 @@
 import { CONFIG } from "./config.js";
+import { formatDate, shiftDate } from "./training.js";
 
-const COLORS = {
-  background: "#111318",
-  card: "#1A2029",
-  accent: "#B7F36B",
-  text: "#F4F6F8",
-  secondary: "#9AA6B5",
-  muted: "#687386",
-  grid: "#303846",
+const C = {
+  background: "#0D1116", panel: "#192028", line: "#333F49",
+  text: "#F5F7FA", secondary: "#B1BDCA", accent: "#BEF56D", tint: "#253423",
 };
+const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const metrics = [
+  ["time", "Время"],
+  ["load", "Нагрузка"],
+  ["distance", "Дистанция"],
+  ["elevation", "Набор высоты"],
+];
 
-function addLabel(parent, text, color = COLORS.secondary, size = 9) {
-  const label = parent.addText(text);
-  label.font = Font.boldSystemFont(size);
-  label.textColor = new Color(color);
-  label.lineLimit = 1;
-  return label;
+function shortDate(date) {
+  return `${date.getDate()} ${months[date.getMonth()]}`;
 }
 
-function formatHours(seconds) {
-  const minutes = Math.round(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return remainder > 0 ? `${hours}ч ${remainder}м` : `${hours}ч`;
+function weekRange(start, end) {
+  const first = start.getMonth() === end.getMonth() ? start.getDate() : shortDate(start);
+  return `${first}–${shortDate(end)}`;
 }
 
-function formatValue(value, type) {
-  if (value === null || !Number.isFinite(value)) {
-    return "—";
-  }
+function workoutDay(date, today) {
+  const day = date.slice(0, 10);
+  if (day === formatDate(today)) return "Сегодня";
+  if (day === formatDate(shiftDate(today, 1))) return "Завтра";
+  const [y, m, d] = day.split("-").map(Number);
+  const local = new Date(y, m - 1, d);
+  const weekday = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"][local.getDay()];
+  return `${weekday}, ${shortDate(local)}`;
+}
+
+export function formatValue(value, type) {
+  if (!Number.isFinite(value)) return "—";
   if (type === "time") {
-    return formatHours(value);
+    const total = Math.round(value / 60);
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    if (!h) return `${m} мин`;
+    return m ? `${h} ч ${m} мин` : `${h} ч`;
   }
-  if (type === "distance") {
-    const km = value / 1000;
-    return `${Number.isInteger(km) ? km : km.toFixed(1)} км`;
-  }
-  if (type === "elevation") {
-    return `${Math.round(value)} м`;
-  }
-  return `${Math.round(value)}`;
+  if (type === "distance") return `${String(Math.round(value / 100) / 10).replace(".", ",")} км`;
+  if (type === "elevation") return `${Math.round(value)} м`;
+  return String(Math.round(value));
 }
 
-function getLayoutDimensions() {
-  const contentWidth = Math.min(
-    370,
-    Math.max(260, Device.screenSize().width - 60)
-  );
-  return {
-    cardWidth: Math.floor((contentWidth - 7) / 2),
-    contentWidth,
-    sectionHeight: Math.floor(contentWidth / 2),
-  };
+function label(parent, text, font, color = C.text) {
+  const view = parent.addText(text);
+  view.font = font;
+  view.textColor = new Color(color);
+  view.lineLimit = 1;
+  view.minimumScaleFactor = 0.75;
+  return view;
+}
+
+function row(parent, height = 0) {
+  const view = parent.addStack();
+  view.layoutHorizontally();
+  view.centerAlignContent();
+  if (height) view.size = new Size(0, height);
+  return view;
+}
+
+function column(parent) {
+  const view = parent.addStack();
+  view.layoutVertically();
+  return view;
+}
+
+function numberCell(parent, text, width, font, color) {
+  const cell = row(parent);
+  cell.size = new Size(width, 0);
+  cell.addSpacer();
+  label(cell, text, font, color);
+}
+
+function progress(parent, planned, actual) {
+  if (!(planned > 0) || !Number.isFinite(actual)) return;
+  const width = 72;
+  const filled = Math.round(width * Math.min(1, actual / planned));
+  parent.addSpacer(3);
+  const track = row(parent, 3);
+  track.size = new Size(width, 3);
+  track.cornerRadius = 1.5;
+  track.backgroundColor = new Color(C.line);
+  if (filled) {
+    const fill = track.addStack();
+    fill.size = new Size(filled, 3);
+    fill.backgroundColor = new Color(C.accent);
+    fill.cornerRadius = 1.5;
+  }
+  track.addSpacer();
+}
+
+function addWeek(widget, data, compact) {
+  const top = row(widget);
+  const bike = SFSymbol.named("bicycle");
+  if (bike) {
+    const icon = top.addImage(bike.image);
+    icon.tintColor = new Color(C.accent);
+    icon.imageSize = new Size(24, 19);
+    top.addSpacer(7);
+  }
+  label(top, "За неделю", Font.boldSystemFont(17));
+  top.addSpacer();
+  label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(13), C.secondary);
+
+  widget.addSpacer(compact ? 6 : 9);
+  const panel = column(widget);
+  panel.backgroundColor = new Color(C.panel);
+  panel.cornerRadius = 15;
+  panel.setPadding(9, 12, 7, 12);
+  const width = compact ? 68 : 80;
+  const heading = row(panel);
+  const small = Font.boldSystemFont(10);
+  label(heading, "ПОКАЗАТЕЛЬ", small, C.secondary);
+  heading.addSpacer();
+  numberCell(heading, "ФАКТ", width, small, C.accent);
+  numberCell(heading, "ПЛАН", width, small, C.secondary);
+  panel.addSpacer(3);
+
+  for (const [type, name] of metrics) {
+    const actual = data.completed[type];
+    const plan = data.planned[type];
+    const line = row(panel, compact ? 24 : 27);
+    const caption = column(line);
+    label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
+    progress(caption, plan, actual);
+    line.addSpacer();
+    numberCell(line, formatValue(actual, type), width, Font.boldSystemFont(14),
+      actual == null ? C.secondary : C.accent);
+    numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(13), C.secondary);
+  }
 }
 
 function powerColor(watts) {
-  if (watts < 100) return "#4D8DFF";
-  if (watts < 150) return "#26B6D4";
-  if (watts < 200) return "#50B66A";
-  if (watts < 250) return "#A9C84A";
-  if (watts < 300) return "#E7C847";
-  if (watts < 350) return "#F0943C";
-  return "#E45656";
+  if (watts < 100) return "#748BA6";
+  if (watts < 150) return "#6DA9FB";
+  if (watts < 200) return "#51D6C1";
+  if (watts < 250) return "#B5ED72";
+  if (watts < 300) return "#FFCF66";
+  if (watts < 350) return "#FF975C";
+  return "#FF6878";
 }
 
-function addProgressBar(parent, width, planned, completed) {
-  const bar = parent.addStack();
-  bar.layoutHorizontally();
-  bar.size = new Size(width, 4);
+function powerChart(intervals, peak, compact) {
+  const width = 360;
+  const height = compact ? 48 : 62;
+  const ctx = new DrawContext();
+  ctx.size = new Size(width, height);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
+  const duration = intervals.reduce((sum, step) => sum + step.duration, 0);
+  const bottom = height - 1;
+  const y = watts => bottom - Math.max(2, (height - 4) * watts / peak);
 
-  const ratio = planned > 0 && completed > 0
-    ? Math.min(completed / planned, 1)
-    : 0;
-  const filledWidth = Math.round(width * ratio);
-
-  if (filledWidth > 0) {
-    const fill = bar.addStack();
-    fill.backgroundColor = new Color(COLORS.accent);
-    fill.size = new Size(filledWidth, 4);
+  ctx.setFillColor(new Color(C.line));
+  for (const fraction of [0, 0.5, 1]) {
+    ctx.fillRect(new Rect(0, bottom - fraction * (height - 4), width, 0.6));
   }
-  if (filledWidth < width) {
-    const remainder = bar.addStack();
-    remainder.backgroundColor = new Color(COLORS.grid);
-    remainder.size = new Size(width - filledWidth, 4);
+  let elapsed = 0;
+  for (const { duration: seconds, startWatts, endWatts } of intervals) {
+    const left = width * elapsed / duration;
+    elapsed += seconds;
+    const right = width * elapsed / duration;
+    const gap = Math.min(0.9, (right - left) / 8);
+    const known = Number.isFinite(startWatts) && Number.isFinite(endWatts);
+    const block = new Path();
+    block.move(new Point(left + gap, bottom));
+    block.addLine(new Point(left + gap, y(known ? startWatts : 0)));
+    block.addLine(new Point(right - gap, y(known ? endWatts : 0)));
+    block.addLine(new Point(right - gap, bottom));
+    block.closeSubpath();
+    ctx.addPath(block);
+    ctx.setFillColor(new Color(known ? powerColor((startWatts + endWatts) / 2) : C.secondary));
+    ctx.fillPath();
   }
+  return ctx.getImage();
 }
 
-function addMetricCard(parent, title, type, planned, completed, width, compareToPlan) {
-  const card = parent.addStack();
-  card.layoutVertically();
-  card.backgroundColor = new Color(COLORS.card);
-  card.cornerRadius = 9;
-  card.setPadding(7, 10, 7, 10);
-  card.size = new Size(width, compareToPlan ? 62 : 54);
-
-  addLabel(card, title, COLORS.muted, 9);
-
-  if (compareToPlan) {
-    card.addSpacer(2);
-
-    const values = card.addStack();
-    values.layoutHorizontally();
-
-    const actual = values.addStack();
-    actual.layoutVertically();
-    const completedValue = actual.addText(formatValue(completed, type));
-    completedValue.font = Font.boldSystemFont(14);
-    completedValue.textColor = new Color(COLORS.accent);
-    completedValue.lineLimit = 1;
-    addLabel(actual, "ФАКТ", COLORS.muted, 8);
-
-    values.addSpacer();
-
-    const plan = values.addStack();
-    plan.layoutVertically();
-    const plannedValue = plan.addText(formatValue(planned, type));
-    plannedValue.font = Font.semiboldSystemFont(13);
-    plannedValue.textColor = new Color(COLORS.secondary);
-    plannedValue.lineLimit = 1;
-    addLabel(plan, "ПЛАН", COLORS.muted, 8);
-
-    card.addSpacer(3);
-    addProgressBar(card, width - 20, planned, completed);
+function addWorkout(widget, data, compact) {
+  const workout = data.nextWorkout;
+  const heading = row(widget);
+  label(heading, "СЛЕДУЮЩАЯ ТРЕНИРОВКА", Font.boldSystemFont(10), C.secondary);
+  heading.addSpacer();
+  if (!workout) {
+    widget.addSpacer(8);
+    label(widget, "Велотренировок в плане нет", Font.boldSystemFont(17));
+    widget.addSpacer(4);
+    label(widget, `Проверили календарь по ${shortDate(data.horizon)} включительно.`,
+      Font.systemFont(12), C.secondary);
+    widget.addSpacer();
     return;
   }
 
-  card.addSpacer(5);
-  const completedValue = card.addText(formatValue(completed, type));
-  completedValue.font = Font.boldSystemFont(16);
-  completedValue.textColor = new Color(COLORS.accent);
-  completedValue.lineLimit = 1;
-}
+  const badge = row(heading);
+  badge.setPadding(3, 8, 3, 8);
+  badge.backgroundColor = new Color(C.tint);
+  badge.cornerRadius = 10;
+  label(badge, workoutDay(workout.start_date_local, data.today), Font.boldSystemFont(11), C.accent);
+  widget.addSpacer(3);
+  const title = String(workout.name || "").replace(/\s+/g, " ").trim();
+  const name = label(widget, title || "Велотренировка", Font.boldSystemFont(compact ? 17 : 19));
 
-function formatWeekRange(start, end) {
-  const startMonth = start.toLocaleDateString("ru-RU", { month: "short" })
-    .replace(".", "")
-    .toUpperCase();
-  const endMonth = end.toLocaleDateString("ru-RU", { month: "short" })
-    .replace(".", "")
-    .toUpperCase();
-
-  if (startMonth === endMonth) {
-    return `${start.getDate()}–${end.getDate()} ${endMonth}`;
+  const peak = data.intervals.reduce((max, step) =>
+    Math.max(max, step.startWatts ?? 0, step.endWatts ?? 0), 0);
+  const details = [];
+  if (workout.moving_time > 0) details.push(formatValue(workout.moving_time, "time"));
+  if (Number.isFinite(workout.icu_training_load)) {
+    details.push(`Нагрузка ${formatValue(workout.icu_training_load, "load")}`);
   }
-  return `${start.getDate()} ${startMonth} – ${end.getDate()} ${endMonth}`;
-}
-
-function formatWorkoutInfo(workout, intervals) {
-  const parts = [];
-  const date = new Date(workout.start_date_local);
-  if (Number.isFinite(date.getTime())) {
-    parts.push(date.toLocaleDateString("ru-RU", {
-      weekday: "short",
-      day: "numeric",
-      month: "short",
-    }).toUpperCase());
+  if (peak) details.push(`Пик ${Math.round(peak)} Вт`);
+  if (details.length) {
+    widget.addSpacer(3);
+    label(widget, details.join("   ·   "), Font.mediumSystemFont(12), C.secondary);
   }
-
-  const seconds = Number(workout.moving_time)
-    || intervals.reduce((total, interval) => total + interval.duration, 0);
-  if (seconds > 0) {
-    parts.push(formatHours(seconds));
-  }
-
-  if (Number.isFinite(workout.icu_training_load) && workout.icu_training_load > 0) {
-    parts.push(`НАГРУЗКА ${Math.round(workout.icu_training_load)}`);
-  }
-
-  return parts.join("  ·  ");
-}
-
-function createPowerChart(intervals) {
-  const powered = intervals.filter(interval =>
-    Number.isFinite(interval.startWatts) && Number.isFinite(interval.endWatts)
-  );
-  if (powered.length === 0) {
-    return null;
-  }
-
-  const { contentWidth: width } = getLayoutDimensions();
-  const height = 54;
-  const left = 2;
-  const right = width - 2;
-  const top = 5;
-  const bottom = height - 4;
-  const totalDuration = intervals.reduce(
-    (total, interval) => total + interval.duration,
-    0
-  );
-  const maxWatts = Math.max(
-    100,
-    ...powered.flatMap(interval => [interval.startWatts, interval.endWatts])
-  );
-  const scaleMax = Math.ceil(maxWatts / 50) * 50;
-  const yForWatts = watts =>
-    bottom - (watts / scaleMax) * (bottom - top);
-
-  const context = new DrawContext();
-  context.size = new Size(width, height);
-  context.opaque = false;
-  context.respectScreenScale = true;
-
-  [0.5, 1].forEach(fraction => {
-    const y = bottom - fraction * (bottom - top);
-    const grid = new Path();
-    grid.move(new Point(left, y));
-    grid.addLine(new Point(right, y));
-    context.addPath(grid);
-    context.setStrokeColor(new Color(COLORS.grid));
-    context.setLineWidth(1);
-    context.strokePath();
-  });
-
-  let elapsed = 0;
-  intervals.forEach(interval => {
-    const x1 = left + (elapsed / totalDuration) * (right - left);
-    elapsed += interval.duration;
-    const x2 = left + (elapsed / totalDuration) * (right - left);
-    if (!Number.isFinite(interval.startWatts) || !Number.isFinite(interval.endWatts)) {
-      return;
-    }
-
-    const watts = (interval.startWatts + interval.endWatts) / 2;
-    const blockHeight = Math.max(2, (watts / scaleMax) * (bottom - top));
-    const blockWidth = Math.max(1, x2 - x1 - 2);
-    context.setFillColor(new Color(powerColor(watts)));
-    context.fillRect(new Rect(
-      x1 + 1,
-      bottom - blockHeight,
-      blockWidth,
-      blockHeight
-    ));
-  });
-
-  return context.getImage();
-}
-
-function addMetrics(widget, data) {
-  const { cardWidth } = getLayoutDimensions();
-
-  const firstRow = widget.addStack();
-  firstRow.layoutHorizontally();
-  firstRow.spacing = 7;
-  addMetricCard(
-    firstRow,
-    "ВРЕМЯ",
-    "time",
-    data.planned.time,
-    data.completed.time,
-    cardWidth,
-    true
-  );
-  addMetricCard(
-    firstRow,
-    "НАГРУЗКА",
-    "load",
-    data.planned.load,
-    data.completed.load,
-    cardWidth,
-    true
-  );
-
   widget.addSpacer(5);
-
-  const secondRow = widget.addStack();
-  secondRow.layoutHorizontally();
-  secondRow.spacing = 7;
-  addMetricCard(
-    secondRow,
-    "ДИСТАНЦИЯ",
-    "distance",
-    null,
-    data.completed.distance,
-    cardWidth,
-    false
-  );
-  addMetricCard(
-    secondRow,
-    "НАБОР ВЫСОТЫ",
-    "elevation",
-    null,
-    data.completed.elevation,
-    cardWidth,
-    false
-  );
+  if (peak) {
+    const chart = widget.addImage(powerChart(data.intervals, peak, compact));
+    chart.resizable = true;
+    chart.applyFittingContentMode();
+    chart.centerAlignImage();
+    widget.addSpacer(3);
+    const axis = row(widget);
+    const font = Font.mediumSystemFont(10);
+    const seconds = data.intervals.reduce((sum, step) => sum + step.duration, 0);
+    for (let i = 0; i <= 4; i++) {
+      if (i) axis.addSpacer();
+      const elapsed = Math.round(seconds * i / 4);
+      const min = Math.floor(elapsed / 60);
+      label(axis, `${min}:${String(elapsed % 60).padStart(2, "0")}`, font, C.secondary);
+    }
+  } else {
+    name.lineLimit = 2;
+    const missing = data.intervals.some(step => step.needsFtp);
+    label(widget, missing ? "Для расчёта мощности нужен FTP" : "В плане нет заданной мощности",
+      Font.systemFont(12), C.secondary);
+    widget.addSpacer();
+  }
 }
 
 export function createWidget(data) {
   const widget = new ListWidget();
-  widget.backgroundColor = new Color(COLORS.background);
-  widget.setPadding(8, 14, 10, 14);
-  const { contentWidth, sectionHeight } = getLayoutDimensions();
+  widget.backgroundColor = new Color(C.background);
+  const screen = Device.screenSize();
+  const compact = Math.min(screen.width, screen.height) <= 375;
+  const inset = compact ? 12 : 15;
+  widget.setPadding(inset, inset, inset, inset);
+  addWeek(widget, data, compact);
+  widget.addSpacer(compact ? 9 : 12);
+  addWorkout(widget, data, compact);
+  widget.refreshAfterDate = new Date(Date.now() + CONFIG.refreshMinutes * 60000);
+  return widget;
+}
 
-  const statsSection = widget.addStack();
-  statsSection.layoutVertically();
-  statsSection.size = new Size(contentWidth, sectionHeight);
-
-  const header = statsSection.addStack();
-  header.layoutHorizontally();
-  addLabel(header, formatWeekRange(data.weekStart, data.weekEnd), COLORS.text, 11);
-
-  statsSection.addSpacer(5);
-  addMetrics(statsSection, data);
-  statsSection.addSpacer();
-
-  const divider = statsSection.addText(" ");
-  divider.font = Font.systemFont(1);
-  divider.backgroundColor = new Color(COLORS.grid);
-
-  const workoutSection = widget.addStack();
-  workoutSection.layoutVertically();
-  workoutSection.size = new Size(contentWidth, sectionHeight);
-
-  addLabel(workoutSection, "СЛЕДУЮЩАЯ ТРЕНИРОВКА", COLORS.text, 11);
-  workoutSection.addSpacer(3);
-  if (!data.nextWorkout) {
-    const empty = workoutSection.addText("Тренировок пока нет");
-    empty.font = Font.semiboldSystemFont(16);
-    empty.textColor = new Color(COLORS.text);
-  } else {
-    const name = workoutSection.addText(data.nextWorkout.name || "Велотренировка");
-    name.font = Font.boldSystemFont(17);
-    name.textColor = new Color(COLORS.text);
-    name.lineLimit = 2;
-
-    workoutSection.addSpacer(2);
-    const info = workoutSection.addText(
-      formatWorkoutInfo(data.nextWorkout, data.intervals) || "План Intervals.icu"
-    );
-    info.font = Font.systemFont(10);
-    info.textColor = new Color(COLORS.secondary);
-    info.lineLimit = 1;
-
-    workoutSection.addSpacer(4);
-    addLabel(workoutSection, "МОЩНОСТЬ (Вт) · ВРЕМЯ", COLORS.muted, 9);
-
-    const chart = createPowerChart(data.intervals);
-    if (chart) {
-      workoutSection.addImage(chart).imageSize = new Size(contentWidth, 54);
-    } else {
-      const noChart = workoutSection.addText("Для тренировки нет структурированных интервалов");
-      noChart.font = Font.systemFont(10);
-      noChart.textColor = new Color(COLORS.muted);
-      noChart.lineLimit = 1;
-    }
-  }
-
-  workoutSection.addSpacer();
-  widget.refreshAfterDate = new Date(
-    Date.now() + CONFIG.refreshMinutes * 60 * 1000
-  );
-
+export function createErrorWidget(error) {
+  const widget = new ListWidget();
+  widget.backgroundColor = new Color(C.background);
+  widget.setPadding(18, 18, 18, 18);
+  label(widget, "Велотренировки", Font.boldSystemFont(13), C.accent);
+  widget.addSpacer(10);
+  label(widget, "Нет данных", Font.boldSystemFont(22));
+  widget.addSpacer(5);
+  const detail = label(widget, error.message || "Попробуй обновить виджет.",
+    Font.systemFont(14), C.secondary);
+  detail.lineLimit = 4;
+  widget.refreshAfterDate = new Date(Date.now() + 10 * 60000);
   return widget;
 }

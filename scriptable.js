@@ -21,7 +21,7 @@
   var init_config = __esm({
     "src/config.js"() {
       CONFIG = {
-        apiUrl: "https://intervals.icu/api/v1/athlete/0/events",
+        apiUrl: "https://intervals.icu/api/v1/athlete/0",
         daysAhead: 14,
         refreshMinutes: 30,
         keyName: "intervals_api_key"
@@ -29,528 +29,476 @@
     }
   });
 
-  // src/api.js
+  // src/training.js
   function formatDate(date) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const d = String(date.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
-  function getWeekRange(now) {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 6);
-    return { start, end };
+  function shiftDate(date, days) {
+    const shifted = new Date(date);
+    shifted.setDate(date.getDate() + days);
+    return shifted;
   }
-  function finiteNumber(value) {
-    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  function getDates(now, daysAhead) {
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    const weekStart = shiftDate(today, -((today.getDay() + 6) % 7));
+    return {
+      today,
+      weekStart,
+      weekEnd: shiftDate(weekStart, 6),
+      horizon: shiftDate(today, daysAhead)
+    };
   }
-  function sumMetric(items, getValue) {
-    let total = 0;
-    let count = 0;
-    items.forEach((item) => {
-      const value = finiteNumber(getValue(item));
-      if (value !== null && value > 0) {
-        total += value;
-        count += 1;
-      }
-    });
-    return count > 0 ? total : null;
-  }
-  function stepDuration(step) {
-    const duration = step.duration;
-    if (typeof duration === "number") {
-      return duration;
+  function sum(items, read) {
+    let total = null;
+    for (const item of items) {
+      const value = read(item);
+      if (Number.isFinite(value) && value >= 0) total = (total ?? 0) + value;
     }
-    if (!duration || typeof duration !== "object") {
+    return total;
+  }
+  function durationSeconds(duration) {
+    if (Number.isFinite(duration)) return duration;
+    if (!Number.isFinite(duration?.value)) return null;
+    const unit = String(duration.units || duration.unit || "s").toLowerCase();
+    if (unit.startsWith("min")) return duration.value * 60;
+    if (unit.startsWith("h")) return duration.value * 3600;
+    return duration.value;
+  }
+  function powerTarget(step, ftp) {
+    const resolved = step._power;
+    const power = resolved && (Number.isFinite(resolved.value) || Number.isFinite(resolved.start)) ? { ...resolved, units: "w" } : step.power;
+    if (!power) return null;
+    const value = typeof power.value === "object" && power.value ? power.value : power;
+    const start = value.start ?? value.low ?? value.value;
+    const end = value.end ?? value.high ?? value.value;
+    if (![start, end].every((n) => Number.isFinite(n) && n >= 0)) return null;
+    const units = String(power.units || power.unit || "").toLowerCase();
+    let scale = 1;
+    if (units.includes("ftp")) {
+      if (!Number.isFinite(ftp) || ftp <= 0) return null;
+      scale = !units.includes("%") && Math.max(start, end) <= 1 ? ftp : ftp / 100;
+    } else if (units !== "w" && !units.includes("watt")) {
       return null;
     }
-    const value = finiteNumber(duration.value);
-    if (value === null) {
-      return null;
-    }
-    const units = String(duration.units || duration.unit || "").toLowerCase();
-    if (units.startsWith("min")) {
-      return value * 60;
-    }
-    if (units.startsWith("h")) {
-      return value * 3600;
-    }
-    return value;
+    const mid = (start + end) / 2;
+    return {
+      startWatts: (step.ramp ? start : mid) * scale,
+      endWatts: (step.ramp ? end : mid) * scale
+    };
   }
-  function powerValueToWatts(value, units, ftp) {
-    const watts = finiteNumber(value);
-    if (watts === null) {
-      return null;
-    }
-    const normalizedUnits = String(units || "").toLowerCase();
-    if (normalizedUnits.includes("ftp")) {
-      if (finiteNumber(ftp) === null) {
-        return null;
-      }
-      return watts * (watts <= 1 ? 1 : 0.01) * ftp;
-    }
-    if (normalizedUnits === "w" || normalizedUnits.includes("watt")) {
-      return watts;
-    }
-    return null;
-  }
-  function powerRange(power, ftp) {
-    if (!power || typeof power !== "object") {
-      return null;
-    }
-    const units = power.units || power.unit;
-    let low = power.value;
-    let high = power.value;
-    if (low && typeof low === "object") {
-      high = low.end ?? low.high ?? low.value;
-      low = low.start ?? low.low ?? low.value;
-    } else {
-      low = power.start ?? power.low ?? low;
-      high = power.end ?? power.high ?? high;
-    }
-    const start = powerValueToWatts(low, units, ftp);
-    const end = powerValueToWatts(high, units, ftp);
-    return start !== null && end !== null ? { start, end } : null;
-  }
-  function workoutIntervals(workoutDoc, ftp) {
+  function workoutIntervals(doc, ftp = doc?.ftp) {
     const intervals = [];
-    function visit(steps) {
-      if (!Array.isArray(steps) || intervals.length >= 100) {
+    let budget = 4096;
+    function visit(steps, depth) {
+      if (!Array.isArray(steps)) return;
+      if (depth > 12) {
+        budget = 0;
         return;
       }
-      steps.forEach((step) => {
-        if (!step || typeof step !== "object" || intervals.length >= 100) {
-          return;
-        }
+      for (const step of steps) {
+        if (--budget < 0) break;
+        if (!step) continue;
         if (Array.isArray(step.steps)) {
-          const reps = Math.max(1, Math.min(20, Math.floor(finiteNumber(step.reps) || 1)));
-          for (let i = 0; i < reps && intervals.length < 100; i += 1) {
-            visit(step.steps);
+          const reps = Math.max(1, Math.floor(step.reps) || 1);
+          for (let i = 0; i < reps && budget > 0 && step.steps.length; i++) {
+            visit(step.steps, depth + 1);
           }
-          return;
+        } else {
+          const duration = durationSeconds(step.duration);
+          if (duration > 0) {
+            const target = powerTarget(step, ftp);
+            const units = step.power?.units || step.power?.unit;
+            intervals.push({ duration, ...target, needsFtp: !target && /ftp/i.test(units) });
+          }
         }
-        const duration = stepDuration(step);
-        if (duration === null || duration <= 0) {
-          return;
-        }
-        const target = powerRange(step.power, ftp);
-        intervals.push({
-          duration,
-          startWatts: target ? target.start : null,
-          endWatts: target ? target.end : null
-        });
-      });
+      }
     }
-    visit(workoutDoc && workoutDoc.steps);
+    visit(doc?.steps, 0);
     return intervals;
   }
-  function isCyclingActivity(activity) {
-    return typeof activity.type === "string" && /(ride|cycling|bicycle)/i.test(activity.type);
+  function plannedTime(event) {
+    if (event.moving_time > 0) return event.moving_time;
+    const duration = durationSeconds(event.workout_doc?.duration);
+    if (duration > 0) return duration;
+    return sum(workoutIntervals(event.workout_doc), (step) => step.duration);
   }
-  function isCompletedWorkout(event, activities) {
-    if (event.paired_activity_id !== null && event.paired_activity_id !== void 0 && String(event.paired_activity_id) !== "") {
-      return true;
-    }
-    if (event.id === null || event.id === void 0) {
-      return false;
-    }
-    return activities.some(
-      (activity) => activity.paired_event_id !== null && activity.paired_event_id !== void 0 && String(activity.paired_event_id) === String(event.id)
-    );
+  function totals(items, planned) {
+    const metric = (read) => !planned && !items.length ? 0 : sum(items, read);
+    return {
+      time: metric(planned ? plannedTime : (item) => item.moving_time),
+      load: metric((item) => item.icu_training_load),
+      distance: metric((item) => item.distance ?? item.workout_doc?.distance),
+      elevation: metric((item) => item.total_elevation_gain)
+    };
   }
+  function isCycling(item) {
+    return typeof item?.type === "string" && /(ride$|cycling|bicycle|biking$)/i.test(item.type);
+  }
+  function day(item) {
+    return String(item.start_date_local || "").slice(0, 10);
+  }
+  function hasId(id) {
+    return id != null && id !== "";
+  }
+  function summarize(dates, events, activities) {
+    const start = formatDate(dates.weekStart);
+    const end = formatDate(dates.weekEnd);
+    const today = formatDate(dates.today);
+    const horizon = formatDate(dates.horizon);
+    const rides = activities.filter((a) => isCycling(a) && day(a) >= start && day(a) <= today);
+    const sessions = events.filter((e) => isCycling(e) && (!e.category || e.category === "WORKOUT"));
+    const paired = new Set(rides.map((a) => a.paired_event_id).filter(hasId).map(String));
+    const next = sessions.filter((e) => day(e) >= today && day(e) <= horizon && !hasId(e.paired_activity_id) && !paired.has(String(e.id))).sort((a, b) => a.start_date_local.localeCompare(b.start_date_local))[0];
+    return {
+      ...dates,
+      planned: totals(sessions.filter((e) => day(e) >= start && day(e) <= end), true),
+      completed: totals(rides, false),
+      nextWorkout: next ? { ...next, moving_time: plannedTime(next) } : null,
+      intervals: workoutIntervals(next?.workout_doc)
+    };
+  }
+  var init_training = __esm({
+    "src/training.js"() {
+    }
+  });
+
+  // src/api.js
   async function loadJSON(url, key) {
     const request = new Request(url);
+    request.timeoutInterval = 10;
     request.headers = {
       Authorization: "Basic " + Data.fromString("API_KEY:" + key).toBase64String()
     };
-    return request.loadJSON();
+    let data;
+    try {
+      data = await request.loadJSON();
+    } catch {
+    }
+    const status = request.response?.statusCode;
+    if (status === 401 || status === 403) {
+      throw new Error("\u041F\u0440\u043E\u0432\u0435\u0440\u044C \u043A\u043B\u044E\u0447 Intervals.icu \u0438 \u043F\u0440\u0430\u0432\u0430 \u043D\u0430 \u0447\u0442\u0435\u043D\u0438\u0435 \u043A\u0430\u043B\u0435\u043D\u0434\u0430\u0440\u044F \u0438 \u043F\u043E\u0435\u0437\u0434\u043E\u043A.");
+    }
+    if (status && status !== 200) {
+      throw new Error(`Intervals.icu \u0432\u0435\u0440\u043D\u0443\u043B \u043E\u0448\u0438\u0431\u043A\u0443 HTTP ${status}.`);
+    }
+    if (!data) throw new Error("\u041F\u0440\u043E\u0432\u0435\u0440\u044C \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u0438\u043D\u0442\u0435\u0440\u043D\u0435\u0442\u0443 \u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u043E\u0441\u0442\u044C Intervals.icu.");
+    return data;
   }
   async function getWidgetData() {
-    if (!Keychain.contains(CONFIG.keyName)) {
-      throw new Error("API Key \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D \u0432 Keychain");
-    }
-    const key = Keychain.get(CONFIG.keyName);
-    const now = /* @__PURE__ */ new Date();
-    const { start, end } = getWeekRange(now);
-    const weekOldest = formatDate(start);
-    const weekNewest = formatDate(end);
-    const today = formatDate(now);
-    const upcomingEnd = new Date(now);
-    upcomingEnd.setDate(upcomingEnd.getDate() + CONFIG.daysAhead);
-    const baseUrl = CONFIG.apiUrl.replace(/\/events$/, "");
-    const [events, activities, athlete] = await Promise.all([
+    const key = Keychain.contains(CONFIG.keyName) && Keychain.get(CONFIG.keyName).trim();
+    if (!key) throw new Error(`\u0412 Keychain \u043D\u0435\u0442 \u043A\u043B\u044E\u0447\u0430 ${CONFIG.keyName}.`);
+    const dates = getDates(/* @__PURE__ */ new Date(), CONFIG.daysAhead);
+    const oldest = formatDate(dates.weekStart);
+    const newest = formatDate(new Date(Math.max(dates.weekEnd, dates.horizon)));
+    const [events, activities] = await Promise.all([
       loadJSON(
-        `${baseUrl}/events?oldest=${weekOldest}&newest=${formatDate(upcomingEnd)}&category=WORKOUT`,
+        `${CONFIG.apiUrl}/events?oldest=${oldest}&newest=${newest}&category=WORKOUT&resolve=true`,
         key
       ),
       loadJSON(
-        `${baseUrl}/activities?oldest=${weekOldest}&newest=${today}`,
+        `${CONFIG.apiUrl}/activities?oldest=${oldest}&newest=${formatDate(dates.today)}`,
         key
-      ),
-      loadJSON(baseUrl, key)
+      )
     ]);
-    if (!Array.isArray(events)) {
-      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u043F\u043B\u0430\u043D\u0430 \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A");
+    if (!Array.isArray(events) || !Array.isArray(activities)) {
+      throw new Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043F\u043B\u0430\u043D \u0438\u043B\u0438 \u0441\u043F\u0438\u0441\u043E\u043A \u043F\u043E\u0435\u0437\u0434\u043E\u043A Intervals.icu.");
     }
-    if (!Array.isArray(activities)) {
-      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u044B\u0445 \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A");
+    const data = summarize(dates, events, activities);
+    if (data.intervals.some((step) => step.needsFtp)) {
+      const athlete = await loadJSON(CONFIG.apiUrl, key).catch(() => null);
+      const type = data.nextWorkout.type;
+      const settings = Array.isArray(athlete?.sportSettings) ? athlete.sportSettings : [];
+      const sport = settings.find((s) => s.types?.includes(type)) || settings.find((s) => s.types?.includes("Ride"));
+      const indoor = type === "VirtualRide" && sport?.indoor_ftp;
+      const ftp = indoor || sport?.ftp || athlete?.icu_ftp;
+      if (ftp > 0) data.intervals = workoutIntervals(data.nextWorkout.workout_doc, ftp);
     }
-    if (!athlete || typeof athlete !== "object") {
-      throw new Error("\u041E\u0448\u0438\u0431\u043A\u0430 \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u0438\u044F \u043F\u0440\u043E\u0444\u0438\u043B\u044F \u0441\u043F\u043E\u0440\u0442\u0441\u043C\u0435\u043D\u0430");
-    }
-    const weekEvents = events.filter((event) => {
-      const eventDay = String(event.start_date_local || "").slice(0, 10);
-      return eventDay >= weekOldest && eventDay <= weekNewest;
-    });
-    const cyclingActivities = activities.filter(isCyclingActivity);
-    const planned = {
-      time: sumMetric(
-        weekEvents,
-        (event) => finiteNumber(event.moving_time) || sumMetric(
-          workoutIntervals(event.workout_doc, athlete.icu_ftp),
-          (interval) => interval.duration
-        )
-      ),
-      load: sumMetric(weekEvents, (event) => event.icu_training_load),
-      distance: sumMetric(weekEvents, (event) => event.distance),
-      elevation: sumMetric(weekEvents, (event) => event.total_elevation_gain)
-    };
-    const completed = {
-      time: sumMetric(cyclingActivities, (activity) => activity.moving_time) ?? (cyclingActivities.length === 0 ? 0 : null),
-      load: sumMetric(cyclingActivities, (activity) => activity.icu_training_load) ?? (cyclingActivities.length === 0 ? 0 : null),
-      distance: sumMetric(cyclingActivities, (activity) => activity.distance) ?? (cyclingActivities.length === 0 ? 0 : null),
-      elevation: sumMetric(cyclingActivities, (activity) => activity.total_elevation_gain) ?? (cyclingActivities.length === 0 ? 0 : null)
-    };
-    const upcoming = events.filter((event) => {
-      const startDateLocal = String(event.start_date_local || "");
-      const eventDay = startDateLocal.slice(0, 10);
-      return eventDay.length === 10 && eventDay >= today && !isCompletedWorkout(event, cyclingActivities);
-    }).sort(
-      (a, b) => new Date(a.start_date_local).getTime() - new Date(b.start_date_local).getTime()
-    );
-    return {
-      weekStart: start,
-      weekEnd: end,
-      planned,
-      completed,
-      nextWorkout: upcoming[0] || null,
-      ftp: finiteNumber(athlete.icu_ftp),
-      intervals: upcoming.length > 0 ? workoutIntervals(upcoming[0].workout_doc, athlete.icu_ftp) : []
-    };
+    return data;
   }
   var init_api = __esm({
     "src/api.js"() {
       init_config();
+      init_training();
     }
   });
 
   // src/design.js
-  function addLabel(parent, text, color = COLORS.secondary, size = 9) {
-    const label = parent.addText(text);
-    label.font = Font.boldSystemFont(size);
-    label.textColor = new Color(color);
-    label.lineLimit = 1;
-    return label;
+  function shortDate(date) {
+    return `${date.getDate()} ${months[date.getMonth()]}`;
   }
-  function formatHours(seconds) {
-    const minutes = Math.round(seconds / 60);
-    const hours = Math.floor(minutes / 60);
-    const remainder = minutes % 60;
-    return remainder > 0 ? `${hours}\u0447 ${remainder}\u043C` : `${hours}\u0447`;
+  function weekRange(start, end) {
+    const first = start.getMonth() === end.getMonth() ? start.getDate() : shortDate(start);
+    return `${first}\u2013${shortDate(end)}`;
+  }
+  function workoutDay(date, today) {
+    const day2 = date.slice(0, 10);
+    if (day2 === formatDate(today)) return "\u0421\u0435\u0433\u043E\u0434\u043D\u044F";
+    if (day2 === formatDate(shiftDate(today, 1))) return "\u0417\u0430\u0432\u0442\u0440\u0430";
+    const [y, m, d] = day2.split("-").map(Number);
+    const local = new Date(y, m - 1, d);
+    const weekday = ["\u0412\u0441", "\u041F\u043D", "\u0412\u0442", "\u0421\u0440", "\u0427\u0442", "\u041F\u0442", "\u0421\u0431"][local.getDay()];
+    return `${weekday}, ${shortDate(local)}`;
   }
   function formatValue(value, type) {
-    if (value === null || !Number.isFinite(value)) {
-      return "\u2014";
-    }
+    if (!Number.isFinite(value)) return "\u2014";
     if (type === "time") {
-      return formatHours(value);
+      const total = Math.round(value / 60);
+      const h = Math.floor(total / 60);
+      const m = total % 60;
+      if (!h) return `${m} \u043C\u0438\u043D`;
+      return m ? `${h} \u0447 ${m} \u043C\u0438\u043D` : `${h} \u0447`;
     }
-    if (type === "distance") {
-      const km = value / 1e3;
-      return `${Number.isInteger(km) ? km : km.toFixed(1)} \u043A\u043C`;
-    }
-    if (type === "elevation") {
-      return `${Math.round(value)} \u043C`;
-    }
-    return `${Math.round(value)}`;
+    if (type === "distance") return `${String(Math.round(value / 100) / 10).replace(".", ",")} \u043A\u043C`;
+    if (type === "elevation") return `${Math.round(value)} \u043C`;
+    return String(Math.round(value));
   }
-  function getLayoutDimensions() {
-    const contentWidth = Math.min(
-      370,
-      Math.max(260, Device.screenSize().width - 60)
-    );
-    return {
-      cardWidth: Math.floor((contentWidth - 7) / 2),
-      contentWidth,
-      sectionHeight: Math.floor(contentWidth / 2)
-    };
+  function label(parent, text, font, color = C.text) {
+    const view = parent.addText(text);
+    view.font = font;
+    view.textColor = new Color(color);
+    view.lineLimit = 1;
+    view.minimumScaleFactor = 0.75;
+    return view;
+  }
+  function row(parent, height = 0) {
+    const view = parent.addStack();
+    view.layoutHorizontally();
+    view.centerAlignContent();
+    if (height) view.size = new Size(0, height);
+    return view;
+  }
+  function column(parent) {
+    const view = parent.addStack();
+    view.layoutVertically();
+    return view;
+  }
+  function numberCell(parent, text, width, font, color) {
+    const cell = row(parent);
+    cell.size = new Size(width, 0);
+    cell.addSpacer();
+    label(cell, text, font, color);
+  }
+  function progress(parent, planned, actual) {
+    if (!(planned > 0) || !Number.isFinite(actual)) return;
+    const width = 72;
+    const filled = Math.round(width * Math.min(1, actual / planned));
+    parent.addSpacer(3);
+    const track = row(parent, 3);
+    track.size = new Size(width, 3);
+    track.cornerRadius = 1.5;
+    track.backgroundColor = new Color(C.line);
+    if (filled) {
+      const fill = track.addStack();
+      fill.size = new Size(filled, 3);
+      fill.backgroundColor = new Color(C.accent);
+      fill.cornerRadius = 1.5;
+    }
+    track.addSpacer();
+  }
+  function addWeek(widget, data, compact) {
+    const top = row(widget);
+    const bike = SFSymbol.named("bicycle");
+    if (bike) {
+      const icon = top.addImage(bike.image);
+      icon.tintColor = new Color(C.accent);
+      icon.imageSize = new Size(24, 19);
+      top.addSpacer(7);
+    }
+    label(top, "\u0417\u0430 \u043D\u0435\u0434\u0435\u043B\u044E", Font.boldSystemFont(17));
+    top.addSpacer();
+    label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(13), C.secondary);
+    widget.addSpacer(compact ? 6 : 9);
+    const panel = column(widget);
+    panel.backgroundColor = new Color(C.panel);
+    panel.cornerRadius = 15;
+    panel.setPadding(9, 12, 7, 12);
+    const width = compact ? 68 : 80;
+    const heading = row(panel);
+    const small = Font.boldSystemFont(10);
+    label(heading, "\u041F\u041E\u041A\u0410\u0417\u0410\u0422\u0415\u041B\u042C", small, C.secondary);
+    heading.addSpacer();
+    numberCell(heading, "\u0424\u0410\u041A\u0422", width, small, C.accent);
+    numberCell(heading, "\u041F\u041B\u0410\u041D", width, small, C.secondary);
+    panel.addSpacer(3);
+    for (const [type, name] of metrics) {
+      const actual = data.completed[type];
+      const plan = data.planned[type];
+      const line = row(panel, compact ? 24 : 27);
+      const caption = column(line);
+      label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
+      progress(caption, plan, actual);
+      line.addSpacer();
+      numberCell(
+        line,
+        formatValue(actual, type),
+        width,
+        Font.boldSystemFont(14),
+        actual == null ? C.secondary : C.accent
+      );
+      numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(13), C.secondary);
+    }
   }
   function powerColor(watts) {
-    if (watts < 100) return "#4D8DFF";
-    if (watts < 150) return "#26B6D4";
-    if (watts < 200) return "#50B66A";
-    if (watts < 250) return "#A9C84A";
-    if (watts < 300) return "#E7C847";
-    if (watts < 350) return "#F0943C";
-    return "#E45656";
+    if (watts < 100) return "#748BA6";
+    if (watts < 150) return "#6DA9FB";
+    if (watts < 200) return "#51D6C1";
+    if (watts < 250) return "#B5ED72";
+    if (watts < 300) return "#FFCF66";
+    if (watts < 350) return "#FF975C";
+    return "#FF6878";
   }
-  function addProgressBar(parent, width, planned, completed) {
-    const bar = parent.addStack();
-    bar.layoutHorizontally();
-    bar.size = new Size(width, 4);
-    const ratio = planned > 0 && completed > 0 ? Math.min(completed / planned, 1) : 0;
-    const filledWidth = Math.round(width * ratio);
-    if (filledWidth > 0) {
-      const fill = bar.addStack();
-      fill.backgroundColor = new Color(COLORS.accent);
-      fill.size = new Size(filledWidth, 4);
+  function powerChart(intervals, peak, compact) {
+    const width = 360;
+    const height = compact ? 48 : 62;
+    const ctx = new DrawContext();
+    ctx.size = new Size(width, height);
+    ctx.opaque = false;
+    ctx.respectScreenScale = true;
+    const duration = intervals.reduce((sum2, step) => sum2 + step.duration, 0);
+    const bottom = height - 1;
+    const y = (watts) => bottom - Math.max(2, (height - 4) * watts / peak);
+    ctx.setFillColor(new Color(C.line));
+    for (const fraction of [0, 0.5, 1]) {
+      ctx.fillRect(new Rect(0, bottom - fraction * (height - 4), width, 0.6));
     }
-    if (filledWidth < width) {
-      const remainder = bar.addStack();
-      remainder.backgroundColor = new Color(COLORS.grid);
-      remainder.size = new Size(width - filledWidth, 4);
+    let elapsed = 0;
+    for (const { duration: seconds, startWatts, endWatts } of intervals) {
+      const left = width * elapsed / duration;
+      elapsed += seconds;
+      const right = width * elapsed / duration;
+      const gap = Math.min(0.9, (right - left) / 8);
+      const known = Number.isFinite(startWatts) && Number.isFinite(endWatts);
+      const block = new Path();
+      block.move(new Point(left + gap, bottom));
+      block.addLine(new Point(left + gap, y(known ? startWatts : 0)));
+      block.addLine(new Point(right - gap, y(known ? endWatts : 0)));
+      block.addLine(new Point(right - gap, bottom));
+      block.closeSubpath();
+      ctx.addPath(block);
+      ctx.setFillColor(new Color(known ? powerColor((startWatts + endWatts) / 2) : C.secondary));
+      ctx.fillPath();
     }
+    return ctx.getImage();
   }
-  function addMetricCard(parent, title, type, planned, completed, width, compareToPlan) {
-    const card = parent.addStack();
-    card.layoutVertically();
-    card.backgroundColor = new Color(COLORS.card);
-    card.cornerRadius = 9;
-    card.setPadding(7, 10, 7, 10);
-    card.size = new Size(width, compareToPlan ? 62 : 54);
-    addLabel(card, title, COLORS.muted, 9);
-    if (compareToPlan) {
-      card.addSpacer(2);
-      const values = card.addStack();
-      values.layoutHorizontally();
-      const actual = values.addStack();
-      actual.layoutVertically();
-      const completedValue2 = actual.addText(formatValue(completed, type));
-      completedValue2.font = Font.boldSystemFont(14);
-      completedValue2.textColor = new Color(COLORS.accent);
-      completedValue2.lineLimit = 1;
-      addLabel(actual, "\u0424\u0410\u041A\u0422", COLORS.muted, 8);
-      values.addSpacer();
-      const plan = values.addStack();
-      plan.layoutVertically();
-      const plannedValue = plan.addText(formatValue(planned, type));
-      plannedValue.font = Font.semiboldSystemFont(13);
-      plannedValue.textColor = new Color(COLORS.secondary);
-      plannedValue.lineLimit = 1;
-      addLabel(plan, "\u041F\u041B\u0410\u041D", COLORS.muted, 8);
-      card.addSpacer(3);
-      addProgressBar(card, width - 20, planned, completed);
+  function addWorkout(widget, data, compact) {
+    const workout = data.nextWorkout;
+    const heading = row(widget);
+    label(heading, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", Font.boldSystemFont(10), C.secondary);
+    heading.addSpacer();
+    if (!workout) {
+      widget.addSpacer(8);
+      label(widget, "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A \u0432 \u043F\u043B\u0430\u043D\u0435 \u043D\u0435\u0442", Font.boldSystemFont(17));
+      widget.addSpacer(4);
+      label(
+        widget,
+        `\u041F\u0440\u043E\u0432\u0435\u0440\u0438\u043B\u0438 \u043A\u0430\u043B\u0435\u043D\u0434\u0430\u0440\u044C \u043F\u043E ${shortDate(data.horizon)} \u0432\u043A\u043B\u044E\u0447\u0438\u0442\u0435\u043B\u044C\u043D\u043E.`,
+        Font.systemFont(12),
+        C.secondary
+      );
+      widget.addSpacer();
       return;
     }
-    card.addSpacer(5);
-    const completedValue = card.addText(formatValue(completed, type));
-    completedValue.font = Font.boldSystemFont(16);
-    completedValue.textColor = new Color(COLORS.accent);
-    completedValue.lineLimit = 1;
-  }
-  function formatWeekRange(start, end) {
-    const startMonth = start.toLocaleDateString("ru-RU", { month: "short" }).replace(".", "").toUpperCase();
-    const endMonth = end.toLocaleDateString("ru-RU", { month: "short" }).replace(".", "").toUpperCase();
-    if (startMonth === endMonth) {
-      return `${start.getDate()}\u2013${end.getDate()} ${endMonth}`;
+    const badge = row(heading);
+    badge.setPadding(3, 8, 3, 8);
+    badge.backgroundColor = new Color(C.tint);
+    badge.cornerRadius = 10;
+    label(badge, workoutDay(workout.start_date_local, data.today), Font.boldSystemFont(11), C.accent);
+    widget.addSpacer(3);
+    const title = String(workout.name || "").replace(/\s+/g, " ").trim();
+    const name = label(widget, title || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430", Font.boldSystemFont(compact ? 17 : 19));
+    const peak = data.intervals.reduce((max, step) => Math.max(max, step.startWatts ?? 0, step.endWatts ?? 0), 0);
+    const details = [];
+    if (workout.moving_time > 0) details.push(formatValue(workout.moving_time, "time"));
+    if (Number.isFinite(workout.icu_training_load)) {
+      details.push(`\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430 ${formatValue(workout.icu_training_load, "load")}`);
     }
-    return `${start.getDate()} ${startMonth} \u2013 ${end.getDate()} ${endMonth}`;
-  }
-  function formatWorkoutInfo(workout, intervals) {
-    const parts = [];
-    const date = new Date(workout.start_date_local);
-    if (Number.isFinite(date.getTime())) {
-      parts.push(date.toLocaleDateString("ru-RU", {
-        weekday: "short",
-        day: "numeric",
-        month: "short"
-      }).toUpperCase());
+    if (peak) details.push(`\u041F\u0438\u043A ${Math.round(peak)} \u0412\u0442`);
+    if (details.length) {
+      widget.addSpacer(3);
+      label(widget, details.join("   \xB7   "), Font.mediumSystemFont(12), C.secondary);
     }
-    const seconds = Number(workout.moving_time) || intervals.reduce((total, interval) => total + interval.duration, 0);
-    if (seconds > 0) {
-      parts.push(formatHours(seconds));
-    }
-    if (Number.isFinite(workout.icu_training_load) && workout.icu_training_load > 0) {
-      parts.push(`\u041D\u0410\u0413\u0420\u0423\u0417\u041A\u0410 ${Math.round(workout.icu_training_load)}`);
-    }
-    return parts.join("  \xB7  ");
-  }
-  function createPowerChart(intervals) {
-    const powered = intervals.filter(
-      (interval) => Number.isFinite(interval.startWatts) && Number.isFinite(interval.endWatts)
-    );
-    if (powered.length === 0) {
-      return null;
-    }
-    const { contentWidth: width } = getLayoutDimensions();
-    const height = 54;
-    const left = 2;
-    const right = width - 2;
-    const top = 5;
-    const bottom = height - 4;
-    const totalDuration = intervals.reduce(
-      (total, interval) => total + interval.duration,
-      0
-    );
-    const maxWatts = Math.max(
-      100,
-      ...powered.flatMap((interval) => [interval.startWatts, interval.endWatts])
-    );
-    const scaleMax = Math.ceil(maxWatts / 50) * 50;
-    const yForWatts = (watts) => bottom - watts / scaleMax * (bottom - top);
-    const context = new DrawContext();
-    context.size = new Size(width, height);
-    context.opaque = false;
-    context.respectScreenScale = true;
-    [0.5, 1].forEach((fraction) => {
-      const y = bottom - fraction * (bottom - top);
-      const grid = new Path();
-      grid.move(new Point(left, y));
-      grid.addLine(new Point(right, y));
-      context.addPath(grid);
-      context.setStrokeColor(new Color(COLORS.grid));
-      context.setLineWidth(1);
-      context.strokePath();
-    });
-    let elapsed = 0;
-    intervals.forEach((interval) => {
-      const x1 = left + elapsed / totalDuration * (right - left);
-      elapsed += interval.duration;
-      const x2 = left + elapsed / totalDuration * (right - left);
-      if (!Number.isFinite(interval.startWatts) || !Number.isFinite(interval.endWatts)) {
-        return;
-      }
-      const watts = (interval.startWatts + interval.endWatts) / 2;
-      const blockHeight = Math.max(2, watts / scaleMax * (bottom - top));
-      const blockWidth = Math.max(1, x2 - x1 - 2);
-      context.setFillColor(new Color(powerColor(watts)));
-      context.fillRect(new Rect(
-        x1 + 1,
-        bottom - blockHeight,
-        blockWidth,
-        blockHeight
-      ));
-    });
-    return context.getImage();
-  }
-  function addMetrics(widget, data) {
-    const { cardWidth } = getLayoutDimensions();
-    const firstRow = widget.addStack();
-    firstRow.layoutHorizontally();
-    firstRow.spacing = 7;
-    addMetricCard(
-      firstRow,
-      "\u0412\u0420\u0415\u041C\u042F",
-      "time",
-      data.planned.time,
-      data.completed.time,
-      cardWidth,
-      true
-    );
-    addMetricCard(
-      firstRow,
-      "\u041D\u0410\u0413\u0420\u0423\u0417\u041A\u0410",
-      "load",
-      data.planned.load,
-      data.completed.load,
-      cardWidth,
-      true
-    );
     widget.addSpacer(5);
-    const secondRow = widget.addStack();
-    secondRow.layoutHorizontally();
-    secondRow.spacing = 7;
-    addMetricCard(
-      secondRow,
-      "\u0414\u0418\u0421\u0422\u0410\u041D\u0426\u0418\u042F",
-      "distance",
-      null,
-      data.completed.distance,
-      cardWidth,
-      false
-    );
-    addMetricCard(
-      secondRow,
-      "\u041D\u0410\u0411\u041E\u0420 \u0412\u042B\u0421\u041E\u0422\u042B",
-      "elevation",
-      null,
-      data.completed.elevation,
-      cardWidth,
-      false
-    );
+    if (peak) {
+      const chart = widget.addImage(powerChart(data.intervals, peak, compact));
+      chart.resizable = true;
+      chart.applyFittingContentMode();
+      chart.centerAlignImage();
+      widget.addSpacer(3);
+      const axis = row(widget);
+      const font = Font.mediumSystemFont(10);
+      const seconds = data.intervals.reduce((sum2, step) => sum2 + step.duration, 0);
+      for (let i = 0; i <= 4; i++) {
+        if (i) axis.addSpacer();
+        const elapsed = Math.round(seconds * i / 4);
+        const min = Math.floor(elapsed / 60);
+        label(axis, `${min}:${String(elapsed % 60).padStart(2, "0")}`, font, C.secondary);
+      }
+    } else {
+      name.lineLimit = 2;
+      const missing = data.intervals.some((step) => step.needsFtp);
+      label(
+        widget,
+        missing ? "\u0414\u043B\u044F \u0440\u0430\u0441\u0447\u0451\u0442\u0430 \u043C\u043E\u0449\u043D\u043E\u0441\u0442\u0438 \u043D\u0443\u0436\u0435\u043D FTP" : "\u0412 \u043F\u043B\u0430\u043D\u0435 \u043D\u0435\u0442 \u0437\u0430\u0434\u0430\u043D\u043D\u043E\u0439 \u043C\u043E\u0449\u043D\u043E\u0441\u0442\u0438",
+        Font.systemFont(12),
+        C.secondary
+      );
+      widget.addSpacer();
+    }
   }
   function createWidget(data) {
     const widget = new ListWidget();
-    widget.backgroundColor = new Color(COLORS.background);
-    widget.setPadding(8, 14, 10, 14);
-    const { contentWidth, sectionHeight } = getLayoutDimensions();
-    const statsSection = widget.addStack();
-    statsSection.layoutVertically();
-    statsSection.size = new Size(contentWidth, sectionHeight);
-    const header = statsSection.addStack();
-    header.layoutHorizontally();
-    addLabel(header, formatWeekRange(data.weekStart, data.weekEnd), COLORS.text, 11);
-    statsSection.addSpacer(5);
-    addMetrics(statsSection, data);
-    statsSection.addSpacer();
-    const divider = statsSection.addText(" ");
-    divider.font = Font.systemFont(1);
-    divider.backgroundColor = new Color(COLORS.grid);
-    const workoutSection = widget.addStack();
-    workoutSection.layoutVertically();
-    workoutSection.size = new Size(contentWidth, sectionHeight);
-    addLabel(workoutSection, "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410", COLORS.text, 11);
-    workoutSection.addSpacer(3);
-    if (!data.nextWorkout) {
-      const empty = workoutSection.addText("\u0422\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043E\u043A \u043F\u043E\u043A\u0430 \u043D\u0435\u0442");
-      empty.font = Font.semiboldSystemFont(16);
-      empty.textColor = new Color(COLORS.text);
-    } else {
-      const name = workoutSection.addText(data.nextWorkout.name || "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430");
-      name.font = Font.boldSystemFont(17);
-      name.textColor = new Color(COLORS.text);
-      name.lineLimit = 2;
-      workoutSection.addSpacer(2);
-      const info = workoutSection.addText(
-        formatWorkoutInfo(data.nextWorkout, data.intervals) || "\u041F\u043B\u0430\u043D Intervals.icu"
-      );
-      info.font = Font.systemFont(10);
-      info.textColor = new Color(COLORS.secondary);
-      info.lineLimit = 1;
-      workoutSection.addSpacer(4);
-      addLabel(workoutSection, "\u041C\u041E\u0429\u041D\u041E\u0421\u0422\u042C (\u0412\u0442) \xB7 \u0412\u0420\u0415\u041C\u042F", COLORS.muted, 9);
-      const chart = createPowerChart(data.intervals);
-      if (chart) {
-        workoutSection.addImage(chart).imageSize = new Size(contentWidth, 54);
-      } else {
-        const noChart = workoutSection.addText("\u0414\u043B\u044F \u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438 \u043D\u0435\u0442 \u0441\u0442\u0440\u0443\u043A\u0442\u0443\u0440\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0445 \u0438\u043D\u0442\u0435\u0440\u0432\u0430\u043B\u043E\u0432");
-        noChart.font = Font.systemFont(10);
-        noChart.textColor = new Color(COLORS.muted);
-        noChart.lineLimit = 1;
-      }
-    }
-    workoutSection.addSpacer();
-    widget.refreshAfterDate = new Date(
-      Date.now() + CONFIG.refreshMinutes * 60 * 1e3
-    );
+    widget.backgroundColor = new Color(C.background);
+    const screen = Device.screenSize();
+    const compact = Math.min(screen.width, screen.height) <= 375;
+    const inset = compact ? 12 : 15;
+    widget.setPadding(inset, inset, inset, inset);
+    addWeek(widget, data, compact);
+    widget.addSpacer(compact ? 9 : 12);
+    addWorkout(widget, data, compact);
+    widget.refreshAfterDate = new Date(Date.now() + CONFIG.refreshMinutes * 6e4);
     return widget;
   }
-  var COLORS;
+  function createErrorWidget(error) {
+    const widget = new ListWidget();
+    widget.backgroundColor = new Color(C.background);
+    widget.setPadding(18, 18, 18, 18);
+    label(widget, "\u0412\u0435\u043B\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438", Font.boldSystemFont(13), C.accent);
+    widget.addSpacer(10);
+    label(widget, "\u041D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445", Font.boldSystemFont(22));
+    widget.addSpacer(5);
+    const detail = label(
+      widget,
+      error.message || "\u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439 \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0432\u0438\u0434\u0436\u0435\u0442.",
+      Font.systemFont(14),
+      C.secondary
+    );
+    detail.lineLimit = 4;
+    widget.refreshAfterDate = new Date(Date.now() + 10 * 6e4);
+    return widget;
+  }
+  var C, months, metrics;
   var init_design = __esm({
     "src/design.js"() {
       init_config();
-      COLORS = {
-        background: "#111318",
-        card: "#1A2029",
-        accent: "#B7F36B",
-        text: "#F4F6F8",
-        secondary: "#9AA6B5",
-        muted: "#687386",
-        grid: "#303846"
+      init_training();
+      C = {
+        background: "#0D1116",
+        panel: "#192028",
+        line: "#333F49",
+        text: "#F5F7FA",
+        secondary: "#B1BDCA",
+        accent: "#BEF56D",
+        tint: "#253423"
       };
+      months = ["\u044F\u043D\u0432", "\u0444\u0435\u0432", "\u043C\u0430\u0440", "\u0430\u043F\u0440", "\u043C\u0430\u044F", "\u0438\u044E\u043D", "\u0438\u044E\u043B", "\u0430\u0432\u0433", "\u0441\u0435\u043D", "\u043E\u043A\u0442", "\u043D\u043E\u044F", "\u0434\u0435\u043A"];
+      metrics = [
+        ["time", "\u0412\u0440\u0435\u043C\u044F"],
+        ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430"],
+        ["distance", "\u0414\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F"],
+        ["elevation", "\u041D\u0430\u0431\u043E\u0440 \u0432\u044B\u0441\u043E\u0442\u044B"]
+      ];
     }
   });
 
@@ -560,27 +508,16 @@
       init_api();
       init_design();
       async function main() {
+        let widget;
         try {
-          const data = await getWidgetData();
-          const widget = createWidget(data);
-          if (config.runsInWidget) {
-            Script.setWidget(widget);
-          } else {
-            await widget.presentLarge();
-          }
+          widget = createWidget(await getWidgetData());
         } catch (error) {
-          const widget = new ListWidget();
-          widget.backgroundColor = new Color("#111318");
-          widget.setPadding(16, 16, 16, 16);
-          const message = widget.addText("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435");
-          message.textColor = Color.white();
-          const detail = widget.addText(String(error));
-          detail.textColor = Color.gray();
-          if (config.runsInWidget) {
-            Script.setWidget(widget);
-          } else {
-            await widget.presentLarge();
-          }
+          widget = createErrorWidget(error);
+        }
+        if (config.runsInWidget) {
+          Script.setWidget(widget);
+        } else {
+          await widget.presentLarge();
         }
         Script.complete();
       }
