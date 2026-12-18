@@ -57,6 +57,38 @@ test("BLOCKS totals, paired ride, seconds and power in repeated intervals", asyn
   assert.equal(data.intervals[1].startWatts, 125);
 });
 
+test("carbs use the whole session, excluding recovery and hourly values", async () => {
+  const { readBlocks } = load();
+  const total = "80 g carbohydrate over the session";
+  for (const [fuel, detail, expected] of [
+    [total, undefined, 80],
+    [total, "95 g carbohydrate over the session + 30 g after", 95],
+    [undefined, "0 g carbohydrate over the session", 0],
+    [undefined, "60 g/h", null],
+    [undefined, "40 g carbohydrate after the session", null],
+    [undefined, undefined, null],
+  ]) {
+    const data = await readBlocks(async name => {
+      if (name === "get_plan") return { days: [{ date: "2026-12-20", workouts: [{ ...ride, fuel }] }] };
+      if (name === "get_plan_workout") return { fuel: detail };
+      return payloads[name];
+    }, now);
+    assert.equal(data.nextWorkout.carbsGrams, expected);
+  }
+});
+
+test("calendar carbs survive a failed detail request", async () => {
+  const data = await load().readBlocks(async name => {
+    if (name === "get_plan") return { days: [{
+      date: "2026-12-20", workouts: [{ ...ride, fuel: "55 g carbohydrate over the session" }],
+    }] };
+    if (name === "get_plan_workout") throw new Error("offline");
+    return payloads[name];
+  }, now);
+  assert.equal(data.nextWorkout.carbsGrams, 55);
+  assert.ok(data.chartError);
+});
+
 test("unrelated ride today does not hide a workout, confirmed plan title does", async () => {
   for (const matched of [true, false]) {
     const data = await load().readBlocks(async name => {
@@ -121,6 +153,8 @@ function fixture({ stored, app = true, status, cancel, offline } = {}) {
           result = { content: [{ type: "text", text: JSON.stringify({ days: [] }) }] };
         } else if (params.name === "list_activities") {
           result = { structuredContent: { activities: [] } };
+        } else if (params.name === "get_readiness_today") {
+          result = { structuredContent: { entry: null } };
         } else errors.push(params.name);
         return ": ping\r\n\r\nevent: message\r\ndata: " + JSON.stringify({ id, result }) + "\r\n\r\n";
       }
@@ -135,7 +169,7 @@ test("first run uses the secure prompt, negotiated session, SSE and JSON", async
   assert.equal(data.nextWorkout, null);
   assert.deepEqual(errors, []);
   assert.deepEqual(saved, [["blocks_mcp_token", "test-token"]]);
-  assert.deepEqual(requests.map(r => r.method), ["initialize", "notifications/initialized", "tools/call", "tools/call"]);
+  assert.deepEqual(requests.map(r => r.method), ["initialize", "notifications/initialized", "tools/call", "tools/call", "tools/call"]);
   assert.equal(requests[1].id, undefined);
   for (const { req, method } of requests) {
     assert.equal(req.method, "POST");
@@ -166,4 +200,35 @@ test("rejected stored token can be replaced in the app", async () => {
   const { api, saved } = fixture({ stored: "old" });
   await api.getBlocksData();
   assert.deepEqual(saved, [["blocks_mcp_token", "test-token"]]);
+});
+
+test("BLOCKS zone bounds include their upper edge and use the athlete's colors", async () => {
+  const data = await load().readBlocks(async name => {
+    if (name === "get_athlete_profile") return {
+      effective: { ftp: 300, cycling: { zoneBounds: [50, 80, 90, 100, 110] } },
+      zones: { endurance: { vivid: "#ABCDEF" }, sprint: { vivid: "#C00123" } },
+    };
+    if (name === "get_plan_workout") return { blocks: [50, 51, 80, 81, 115].map(power => ({ dur: 60, power })) };
+    if (name === "get_readiness_today") return { entry: { energy: 4, prs: 0 } };
+    return payloads[name];
+  }, now);
+  const colors = data.intervals.map(i => i.color);
+  assert.equal(colors[1], "#ABCDEF");
+  assert.equal(colors[2], "#ABCDEF");
+  assert.notEqual(colors[3], colors[1]);
+  assert.notEqual(colors[0], colors[1]);
+  assert.equal(colors[4], "#C00123");
+  assert.equal(data.intervals[2].startWatts, 240);
+  assert.equal(data.scores.fatigue, 4);
+  assert.equal(data.scores.prs, 0);
+  assert.equal(data.todayRides.length, 1);
+});
+
+test("readiness failure leaves the plan and chart intact", async () => {
+  const data = await load().readBlocks(async name => {
+    if (name === "get_readiness_today") throw Error("offline");
+    return payloads[name];
+  }, now);
+  assert.equal(Object.keys(data.scores).length, 0);
+  assert.equal(data.intervals[0].startWatts, 200);
 });

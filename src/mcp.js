@@ -39,6 +39,13 @@ function readTool(result, name) {
     ?.filter(item => item.type === "text")
     .map(item => parseJSON(item.text))
     .find(item => item && typeof item === "object");
+  // Some MCP writes return a text acknowledgement rather than a JSON document.
+  if (["log_readiness", "log_session_rpe", "set_activity_notes"].includes(name)) {
+    if (data?.error || data?.ok === false || data?.success === false) {
+      throw new Error(`BLOCKS отклонил запрос ${name}.`);
+    }
+    if (!data && result.content?.some(item => item.type === "text" && item.text)) return {};
+  }
   if (!data) throw new Error(`Не удалось прочитать ответ BLOCKS (${name}).`);
   return data;
 }

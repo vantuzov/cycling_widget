@@ -1,3 +1,4 @@
+import { readinessScores, ridesOn, zoneColors } from "./status.js";
 import { CONFIG } from "./config.js";
 import { connect, TokenError } from "./mcp.js";
 import { formatDate, getDates, summarize, workoutIntervals } from "./training.js";
@@ -6,6 +7,15 @@ const KEY = "blocks_mcp_token";
 
 function scaled(value, factor) {
   return Number.isFinite(value) ? Math.round(value * factor) : null;
+}
+
+// BLOCKS can append recovery instructions. Only use the whole-session amount.
+function sessionCarbs(fuel) {
+  if (typeof fuel !== "string") return null;
+  const match = fuel.trim().match(
+    /^(\d+(?:[.,]\d+)?)\s*g\s+carbohydrates?\s+(?:over|during|for)\s+the\s+session\b/i
+  );
+  return match ? Number(match[1].replace(",", ".")) : null;
 }
 
 function ride(item, date) {
@@ -17,6 +27,7 @@ function ride(item, date) {
     name: item.title || item.name,
     duration: scaled(item.durationMin, 60),
     tss: item.tss,
+    carbsGrams: sessionCarbs(item.fuel),
     distance: scaled(item.distanceKm, 1000),
     elevation: item.elevationM,
   };
@@ -50,14 +61,15 @@ async function pairToday(call, events, rides, today) {
   }
 }
 
-async function addChart(call, data) {
+async function loadWorkoutDetails(call, data) {
   const workout = data.nextWorkout;
   if (!workout?.id) return;
   const [detail, profile] = await Promise.all([
     call("get_plan_workout", { date: workout.date, iid: workout.id }),
     call("get_athlete_profile").catch(() => null),
   ]);
-  data.intervals = workoutIntervals(detail, profile?.effective?.ftp);
+  workout.carbsGrams = sessionCarbs(detail.fuel) ?? workout.carbsGrams;
+  data.intervals = workoutIntervals(detail, profile?.effective?.ftp, zoneColors(profile));
   if (!workout.duration && data.intervals.length) {
     workout.duration = data.intervals.reduce((sum, item) => sum + item.duration, 0);
   }
@@ -68,9 +80,10 @@ export async function readBlocks(call, now = new Date()) {
   const today = formatDate(dates.today);
   const from = formatDate(dates.weekStart);
   const endDate = formatDate(new Date(Math.max(dates.weekEnd, dates.horizon)));
-  const [plan, log] = await Promise.all([
+  const [plan, log, readiness] = await Promise.all([
     call("get_plan", { startDate: from, endDate }),
     call("list_activities", { from, to: today, limit: 100 }),
+    call("get_readiness_today", { date: today }).catch(() => null),
   ]);
   if (!Array.isArray(plan.days) || !Array.isArray(log.activities)) {
     throw new Error("Не удалось прочитать план или список поездок BLOCKS.");
@@ -86,8 +99,10 @@ export async function readBlocks(call, now = new Date()) {
   const rides = log.activities.filter(item => item.sport === "cycling");
   await pairToday(call, events, rides, today);
   const data = summarize(dates, events, rides.map(item => ride(item, item.date)));
+  data.scores = readinessScores(readiness?.entry);
+  data.todayRides = ridesOn(rides, today);
   try {
-    await addChart(call, data);
+    await loadWorkoutDetails(call, data);
   } catch (error) {
     if (error instanceof TokenError) throw error;
     data.chartError = "Не удалось загрузить интервалы BLOCKS";
@@ -126,4 +141,11 @@ export async function getBlocksData() {
   const data = await readBlocks(await connect(token));
   Keychain.set(KEY, token);
   return data;
+}
+
+export async function checkinClient() {
+  if (!config.runsInApp || !Keychain.contains(KEY)) {
+    throw new Error("Сначала запусти скрипт вручную в Scriptable для подключения BLOCKS.");
+  }
+  return connect(Keychain.get(KEY).trim());
 }

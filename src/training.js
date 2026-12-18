@@ -30,7 +30,7 @@ function sum(items, read) {
   return total;
 }
 
-export function workoutIntervals({ blocks, target }, ftp) {
+export function workoutIntervals({ blocks, target }, ftp, zones = []) {
   const intervals = [];
   const hasFtp = Number.isFinite(ftp) && ftp > 0;
   let budget = 4096;
@@ -53,6 +53,7 @@ export function workoutIntervals({ blocks, target }, ftp) {
       const power = (!goal || goal === "power") && Number.isFinite(block.power) && block.power >= 0;
       const watts = power && hasFtp ? block.power * ftp / 100 : null;
       intervals.push({
+        color: power ? zones.find(zone => block.power <= zone.upper)?.color : undefined,
         duration: block.dur, startWatts: watts, endWatts: watts, needsFtp: power && !hasFtp,
       });
     }

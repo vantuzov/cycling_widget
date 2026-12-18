@@ -1,3 +1,4 @@
+import { rating } from "./status.js";
 import { CONFIG } from "./config.js";
 import { formatDate, shiftDate } from "./training.js";
 
@@ -6,11 +7,9 @@ const C = {
   text: "#F5F7FA", secondary: "#B1BDCA", accent: "#BEF56D", tint: "#253423",
 };
 const months = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-const metrics = [
+const plannedMetrics = [
   ["time", "Время"],
   ["load", "Нагрузка, TSS"],
-  ["distance", "Дистанция"],
-  ["elevation", "Набор высоты"],
 ];
 
 function shortDate(date) {
@@ -94,18 +93,72 @@ function progress(parent, planned, actual) {
   track.addSpacer();
 }
 
+function addRideTotals(panel, completed, compact) {
+  panel.addSpacer(5);
+  const rule = row(panel, 1);
+  rule.backgroundColor = new Color(C.line);
+  rule.addSpacer();
+  panel.addSpacer(6);
+
+  const totals = row(panel, compact ? 31 : 33);
+  function stat(type, title, symbol) {
+    const group = row(totals);
+    group.size = new Size(compact ? 115 : 126, 0);
+    const icon = SFSymbol.named(symbol);
+    if (icon) {
+      const image = group.addImage(icon.image);
+      image.imageSize = new Size(17, 15);
+      image.tintColor = new Color(C.secondary);
+      group.addSpacer(8);
+    }
+    const value = column(group);
+    label(value, title, Font.mediumSystemFont(10), C.secondary);
+    value.addSpacer(1);
+    label(value, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
+  }
+
+  stat("distance", "Дистанция", "road.lanes");
+  totals.addSpacer();
+  const divider = totals.addStack();
+  divider.size = new Size(1, 22);
+  divider.backgroundColor = new Color(C.line);
+  totals.addSpacer();
+  stat("elevation", "Набор высоты", "mountain.2.fill");
+}
+
+function actionURL(action) {
+  const url = URLScheme.forRunningScript();
+  return url + (url.includes("?") ? "&" : "?") + "cyclingAction=" + action;
+}
+
+function checkinButton(parent, action, title, symbol, active, done) {
+  const button = row(parent);
+  button.url = actionURL(action);
+  button.setPadding(6, 9, 6, 9);
+  button.cornerRadius = 13;
+  button.backgroundColor = new Color(active ? C.accent : done ? C.tint : C.panel);
+  const color = active ? C.background : done ? C.accent : C.secondary;
+  const icon = SFSymbol.named(done ? "checkmark.circle.fill" : symbol);
+  if (icon) {
+    const image = button.addImage(icon.image);
+    image.imageSize = new Size(14, 14);
+    image.tintColor = new Color(color);
+    button.addSpacer(4);
+  }
+  label(button, title, Font.semiboldSystemFont(12), color);
+}
+
 function addWeek(widget, data, compact) {
   const top = row(widget);
-  const bike = SFSymbol.named("bicycle");
-  if (bike) {
-    const icon = top.addImage(bike.image);
-    icon.tintColor = new Color(C.accent);
-    icon.imageSize = new Size(24, 19);
-    top.addSpacer(7);
-  }
-  label(top, "BLOCKS", Font.boldSystemFont(16));
+  const before = Object.keys(data.scores).length > 0;
+  const pending = data.todayRides.some(ride => !rating(ride));
+  const score = rating(data.todayRides[0]);
+  checkinButton(top, "before", "До старта", "sun.max.fill", !before && !data.todayRides.length, before);
+  top.addSpacer(6);
+  checkinButton(top, "after", score && !pending ? `RPE ${score}` : "После",
+    "flag.fill", pending, Boolean(score && !pending));
   top.addSpacer();
-  label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(13), C.secondary);
+  label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(compact ? 11 : 12), C.secondary);
 
   widget.addSpacer(compact ? 6 : 9);
   const panel = column(widget);
@@ -121,7 +174,7 @@ function addWeek(widget, data, compact) {
   numberCell(heading, "ПЛАН", width, small, C.secondary);
   panel.addSpacer(3);
 
-  for (const [type, name] of metrics) {
+  for (const [type, name] of plannedMetrics) {
     const actual = data.completed[type];
     const plan = data.planned[type];
     const line = row(panel, compact ? 24 : 27);
@@ -133,16 +186,7 @@ function addWeek(widget, data, compact) {
       actual == null ? C.secondary : C.accent);
     numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
   }
-}
-
-function powerColor(watts) {
-  if (watts < 100) return "#748BA6";
-  if (watts < 150) return "#6DA9FB";
-  if (watts < 200) return "#51D6C1";
-  if (watts < 250) return "#B5ED72";
-  if (watts < 300) return "#FFCF66";
-  if (watts < 350) return "#FF975C";
-  return "#FF6878";
+  addRideTotals(panel, data.completed, compact);
 }
 
 function powerChart(intervals, peak, compact) {
@@ -161,7 +205,7 @@ function powerChart(intervals, peak, compact) {
     ctx.fillRect(new Rect(0, bottom - fraction * (height - 4), width, 0.6));
   }
   let elapsed = 0;
-  for (const { duration: seconds, startWatts, endWatts } of intervals) {
+  for (const { duration: seconds, startWatts, endWatts, color } of intervals) {
     const left = width * elapsed / duration;
     elapsed += seconds;
     const right = width * elapsed / duration;
@@ -174,20 +218,62 @@ function powerChart(intervals, peak, compact) {
     block.addLine(new Point(right - gap, bottom));
     block.closeSubpath();
     ctx.addPath(block);
-    ctx.setFillColor(new Color(known ? powerColor((startWatts + endWatts) / 2) : C.secondary));
+    ctx.setFillColor(new Color(known ? (color || C.accent) : C.secondary));
     ctx.fillPath();
   }
   return ctx.getImage();
 }
 
+function addResult(widget, data) {
+  const ride = data.todayRides[0];
+  const heading = row(widget);
+  heading.url = actionURL("after");
+  label(heading, "ПОЕЗДКА СЕГОДНЯ", Font.boldSystemFont(10), C.secondary);
+  heading.addSpacer();
+  const score = rating(ride);
+  label(heading, score ? `RPE ${score}/10` : "Оценить  ›", Font.boldSystemFont(12), C.accent);
+  widget.addSpacer(4);
+  label(widget, ride.name || "Велотренировка", Font.boldSystemFont(17));
+  widget.addSpacer(3);
+  const stats = [];
+  if (ride.durationMin > 0) stats.push(formatValue(ride.durationMin * 60, "time"));
+  if (Number.isFinite(ride.distanceKm)) stats.push(formatValue(ride.distanceKm * 1000, "distance"));
+  if (Number.isFinite(ride.tss)) stats.push(`${Math.round(ride.tss)} TSS`);
+  if (Number.isFinite(ride.avgWatts)) stats.push(`${Math.round(ride.avgWatts)} Вт ср.`);
+  if (stats.length) label(widget, stats.join("  ·  "), Font.mediumSystemFont(12), C.secondary);
+  widget.addSpacer(9);
+  const next = column(widget);
+  next.setPadding(7, 10, 7, 10);
+  next.backgroundColor = new Color(C.panel);
+  next.cornerRadius = 10;
+  const line = row(next);
+  label(line, "ДАЛЕЕ", Font.boldSystemFont(10), C.secondary);
+  line.addSpacer();
+  const workout = data.nextWorkout;
+  if (workout) {
+    next.url = actionURL("plan");
+    label(line, workoutDay(workout.date, data.today) + "  ›", Font.semiboldSystemFont(11), C.accent);
+  }
+  next.addSpacer(2);
+  label(next, workout ? workout.name || "Велотренировка" : "Нет тренировок в плане",
+    Font.semiboldSystemFont(13));
+  widget.addSpacer();
+}
+
 function addWorkout(widget, data, compact) {
   const workout = data.nextWorkout;
   const heading = row(widget);
-  label(heading, "СЛЕДУЮЩАЯ ТРЕНИРОВКА", Font.boldSystemFont(10), C.secondary);
+  const today = workout?.date === formatDate(data.today);
+  const rest = !today && !data.todayRides.length;
+  const caption = rest && workout
+    ? (Number.isFinite(data.scores.prs) ? `ВОССТАНОВЛЕНИЕ · ${data.scores.prs}/10` : "СЕГОДНЯ БЕЗ ЗАЕЗДА")
+    : "СЛЕДУЮЩАЯ ТРЕНИРОВКА";
+  label(heading, caption, Font.boldSystemFont(10), C.secondary);
   heading.addSpacer();
   if (!workout) {
     widget.addSpacer(8);
-    label(widget, "Велотренировок в плане нет", Font.boldSystemFont(17));
+    const prs = data.scores.prs;
+    label(widget, Number.isFinite(prs) ? `Восстановление · ${prs}/10` : "Велотренировок в плане нет", Font.boldSystemFont(17));
     widget.addSpacer(4);
     label(widget, `Проверили календарь по ${shortDate(data.horizon)} включительно.`,
       Font.systemFont(12), C.secondary);
@@ -212,7 +298,10 @@ function addWorkout(widget, data, compact) {
     const load = formatValue(workout.tss, "load");
     details.push(`${load} TSS`);
   }
-  if (peak) details.push(`Пик ${Math.round(peak)} Вт`);
+  if (Number.isFinite(workout.carbsGrams)) {
+    const grams = String(workout.carbsGrams).replace(".", ",");
+    details.push(`${grams} г углеводов`);
+  }
   if (details.length) {
     widget.addSpacer(3);
     label(widget, details.join("   ·   "), Font.mediumSystemFont(12), C.secondary);
@@ -242,7 +331,7 @@ function addWorkout(widget, data, compact) {
   }
 }
 
-export function createWidget(data) {
+export function createWidget(data, showPlan = false) {
   const widget = new ListWidget();
   widget.backgroundColor = new Color(C.background);
   const screen = Device.screenSize();
@@ -251,7 +340,9 @@ export function createWidget(data) {
   widget.setPadding(inset, inset, inset, inset);
   addWeek(widget, data, compact);
   widget.addSpacer(compact ? 9 : 12);
-  addWorkout(widget, data, compact);
+  const anotherToday = data.nextWorkout?.date === formatDate(data.today);
+  if (!showPlan && data.todayRides.length && !anotherToday) addResult(widget, data);
+  else addWorkout(widget, data, compact);
   widget.refreshAfterDate = new Date(Date.now() + CONFIG.refreshMinutes * 60000);
   return widget;
 }

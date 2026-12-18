@@ -1,20 +1,29 @@
-import { getBlocksData } from "./blocks.js";
+import { getBlocksData, checkinClient } from "./blocks.js";
 import { createErrorWidget, createWidget } from "./design.js";
+import { runCheckin, notice } from "./checkin.js";
 
 async function main() {
-  let widget;
+  const action = config.runsInApp && !config.runsInWidget ? args.queryParameters?.cyclingAction : null;
   try {
-    widget = createWidget(await getBlocksData());
-  } catch (error) {
-    widget = createErrorWidget(error);
+    if (action === "before" || action === "after") {
+      try {
+        await runCheckin(await checkinClient(), action);
+      } catch (error) {
+        await notice("Проверь чек-ин в BLOCKS", error.message || "Не удалось подтвердить сохранение.");
+      }
+      return;
+    }
+    let widget;
+    try {
+      widget = createWidget(await getBlocksData(), action === "plan");
+    } catch (error) {
+      widget = createErrorWidget(error);
+    }
+    if (config.runsInWidget) Script.setWidget(widget);
+    else await widget.presentLarge();
+  } finally {
+    Script.complete();
   }
-
-  if (config.runsInWidget) {
-    Script.setWidget(widget);
-  } else {
-    await widget.presentLarge();
-  }
-  Script.complete();
 }
 
 main();
