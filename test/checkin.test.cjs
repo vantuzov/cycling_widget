@@ -20,32 +20,46 @@ function setup(today = new Date()) {
   return { tap: id => api.handleAction(id, client), calls, api };
 }
 
-test("all six daily rows follow the site labels and persist only on Save", async () => {
+test("sequential questions guard stale taps and submit only changed values after review", async () => {
   const { tap, calls, api } = setup();
-  assert.equal(api.dailyFields.length, 6);
-  assert.equal(api.dailyFields[0][1], "Как вы себя чувствуете сегодня?");
   await tap("before");
+  assert.equal(api.activeScreen().step, 0);
   await tap("pick:prs:8");
+  await tap("pick:prs:0");
+  assert.equal(api.activeScreen().step, 1);
+  await tap("pick:fatigue:4");
+  await tap("skip:sleep_quality");
+  await tap("skip:soreness");
   await tap("pick:stress:5");
   await tap("pick:bad:3");
   await tap("pick:mood:6");
+  await tap("submit");
+  assert.equal(api.activeScreen().step, 5);
+  await tap("skip:mood");
+  assert.equal(api.activeScreen().step, 6);
+  await tap("edit:stress");
+  assert.equal(api.activeScreen().step, 4);
+  await tap("pick:stress:3");
+  assert.equal(api.activeScreen().step, 6);
   assert.equal(calls.length, 0);
   const date = api.activeScreen().date;
   await tap("submit");
   await tap("submit");
-  assert.deepEqual(calls, [{name:"log_readiness",args:{items:[{date,prs:8,stress:5}]}}]);
+  assert.deepEqual(calls, [{name:"log_readiness",args:{items:[{date,prs:8,stress:3}]}}]);
   assert.equal(api.activeScreen(), null);
 });
 
-test("cancel and toggle do not write", async () => {
+test("back preserves answers, close cancels them, and skipping sends nothing", async () => {
   const {tap,calls,api} = setup();
   await tap("before");
-  await tap("pick:mood:3");
+  await tap("pick:prs:3");
+  await tap("back");
+  assert.equal(api.activeScreen().step,0);
+  assert.equal(api.activeScreen().draft.prs,3);
   await tap("home");
   await tap("before");
-  assert.equal(api.activeScreen().draft.mood, undefined);
-  await tap("pick:soreness:2");
-  await tap("pick:soreness:2");
+  assert.equal(api.activeScreen().draft.prs, undefined);
+  for (const [field] of api.dailyFields) await tap("skip:" + field);
   await tap("submit");
   assert.equal(calls.length,0);
 });
@@ -74,6 +88,7 @@ test("expired check-in does not write, failed request leaves draft", async () =>
   assert.equal(stale.calls.length,0);
   const {tap,api} = setup();
   await tap("before");
+  for (const [field] of api.dailyFields.slice(0,5)) await tap("skip:" + field);
   await tap("pick:mood:5");
   await api.handleAction("submit",async()=>{throw Error("offline")});
   assert.ok(api.activeScreen().error);

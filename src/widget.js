@@ -1,6 +1,6 @@
-import { getBlocksData } from "./blocks.js";
+import { dashboard } from "./dashboard.js";
 import { createErrorWidget, createWidget, createCheckin } from "./design.js";
-import { handleAction, activeScreen, rememberDashboard } from "./checkin.js";
+import { handleAction, activeScreen, loadState } from "./checkin.js";
 
 export async function main() {
   try {
@@ -11,12 +11,12 @@ export async function main() {
     }
     let widget;
     try {
-      const screen = config.runsInWidget && activeScreen();
+      const state = config.runsInWidget ? loadState() : null;
+      const screen = activeScreen(state);
       if (screen && screen.page !== "plan") {
         widget = createCheckin(screen);
       } else {
-        const data = await getBlocksData();
-        if (config.runsInWidget) rememberDashboard(data);
+        const data = await dashboard(state);
         widget = createWidget(data, screen?.page === "plan");
       }
     } catch (error) {

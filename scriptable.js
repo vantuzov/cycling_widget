@@ -385,7 +385,7 @@ var CyclingWidget = (() => {
     ["mood", "\u041D\u0430\u0441\u0442\u0440\u043E\u0435\u043D\u0438\u0435", ["\u041F\u043B\u043E\u0445\u043E\u0435", "\u0412\u044F\u043B\u043E\u0435", "\u041D\u043E\u0440\u043C\u0430\u043B\u044C\u043D\u043E\u0435", "\u0425\u043E\u0440\u043E\u0448\u0435\u0435", "\u041E\u0442\u043B\u0438\u0447\u043D\u043E\u0435"]]
   ];
   var key = () => "cycling.checkin." + Script.name();
-  function load() {
+  function loadState() {
     try {
       const state = JSON.parse(Keychain.get(key()));
       if (state.date === formatDate(/* @__PURE__ */ new Date())) return state;
@@ -403,20 +403,18 @@ var CyclingWidget = (() => {
       scores: data.scores,
       rides: data.todayRides.map(({ id, name, start, srpe }) => ({ id, name, start, srpe }))
     };
-    if (activeScreen()?.page === "plan") return;
     save(snapshot);
   }
-  function activeScreen() {
-    const state = load();
+  function activeScreen(state = loadState()) {
     if (!state?.page || Date.now() - state.updated > 10 * 6e4) return null;
     return state;
   }
   async function handleAction(id, client = checkinClient) {
-    const state = load();
+    const state = loadState();
     if (!state) return;
     const [action, field, raw] = id.split(":");
-    if (action === "home") {
-      save({ date: state.date, scores: state.scores, rides: state.rides });
+    if (id === "home" || id === "refresh") {
+      save({ date: state.date, scores: state.scores, rides: state.rides, refresh: id === "refresh" });
       return;
     }
     if (["before", "after", "plan"].includes(action)) {
@@ -426,22 +424,43 @@ var CyclingWidget = (() => {
         rides: state.rides,
         page: action,
         draft: { ...state.scores },
+        step: 0,
         index: 0
       });
       return;
     }
-    if (!activeScreen()) return;
+    if (!activeScreen(state)) return;
     delete state.error;
     const n = Number(raw);
-    if (state.page === "before" && action === "pick") {
-      const valid = field === "prs" ? recoveryValues.includes(n) : dailyFields.some(([key2]) => key2 === field) && n >= 1 && n <= 5;
-      if (!valid || !Number.isInteger(n)) return;
-      if (state.draft[field] === n && state.scores[field] !== n) {
-        if (state.scores[field] == null) delete state.draft[field];
-        else state.draft[field] = state.scores[field];
-      } else state.draft[field] = n;
-      save(state);
-      return;
+    if (state.page === "before") {
+      const step = state.step ?? 0;
+      const review = dailyFields.length;
+      if (action === "edit" && step === review) {
+        const index = dailyFields.findIndex(([key2]) => key2 === field);
+        if (index < 0) return;
+        state.step = index;
+        state.editing = true;
+        save(state);
+        return;
+      }
+      if (id === "back") {
+        state.step = state.editing ? review : Math.max(0, step - 1);
+        state.editing = false;
+        save(state);
+        return;
+      }
+      if (action === "pick" || action === "skip") {
+        if (dailyFields[step]?.[0] !== field) return;
+        if (action === "pick") {
+          const valid = field === "prs" ? recoveryValues.includes(n) : n >= 1 && n <= 5;
+          if (!valid || !Number.isInteger(n)) return;
+          state.draft[field] = n;
+        }
+        state.step = state.editing ? review : step + 1;
+        state.editing = false;
+        save(state);
+        return;
+      }
     }
     if (state.page === "after" && action === "next" && state.rides.length) {
       state.index = (state.index + 1) % state.rides.length;
@@ -449,7 +468,7 @@ var CyclingWidget = (() => {
       return;
     }
     let name, params;
-    if (state.page === "before" && id === "submit") {
+    if (state.page === "before" && state.step === dailyFields.length && id === "submit") {
       const changes = Object.entries(state.draft).filter(([k, v]) => state.scores[k] !== v);
       if (!changes.length) return;
       name = "log_readiness";
@@ -470,6 +489,59 @@ var CyclingWidget = (() => {
       state.error = "\u041D\u0435\u0442 \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043D\u0438\u044F \u043E\u0442 BLOCKS";
     }
     save(state);
+  }
+
+  // src/dashboard.js
+  var ttl = CONFIG.refreshMinutes * 6e4;
+  function storage() {
+    const fm = FileManager.local();
+    const path = fm.joinPath(fm.cacheDirectory(), "cycling-summary-v5-" + encodeURIComponent(Script.name()) + ".json");
+    return { fm, path };
+  }
+  function readCache(state, now) {
+    if (!state || state.refresh || state.date !== formatDate(now)) return null;
+    try {
+      const { fm, path } = storage();
+      if (!fm.fileExists(path)) return null;
+      const item = JSON.parse(fm.readString(path));
+      const age = now.getTime() - item.at;
+      if (!(age >= 0 && age < ttl) || item.date !== state.date) return null;
+      const todayRides = item.rides.map((ride2) => {
+        const saved = state.rides.find((r) => r.id === ride2.id);
+        return saved ? { ...ride2, srpe: saved.srpe } : ride2;
+      });
+      return {
+        ...getDates(now, CONFIG.daysAhead),
+        ...item.summary,
+        scores: state.scores,
+        todayRides,
+        refreshAt: item.at + ttl
+      };
+    } catch {
+      return null;
+    }
+  }
+  function cacheSummary(data, now) {
+    const { planned, completed, intervals, nextWorkout, chartError } = data;
+    const rides = data.todayRides.map(({ id, name, start, srpe, durationMin, distanceKm, tss, avgWatts }) => ({ id, name, start, srpe, durationMin, distanceKm, tss, avgWatts }));
+    const { fm, path } = storage();
+    fm.writeString(path, JSON.stringify({
+      date: formatDate(data.today),
+      at: now.getTime(),
+      rides,
+      summary: { planned, completed, intervals, nextWorkout, chartError }
+    }));
+  }
+  async function dashboard(state, now = /* @__PURE__ */ new Date(), fetchData = getBlocksData) {
+    const cached = readCache(state, now);
+    if (cached) return cached;
+    const data = await fetchData();
+    try {
+      cacheSummary(data, now);
+    } catch {
+    }
+    rememberDashboard(data);
+    return data;
   }
 
   // src/design.js
@@ -564,30 +636,20 @@ var CyclingWidget = (() => {
     const rule = row(panel, 1);
     rule.backgroundColor = new Color(C.line);
     rule.addSpacer();
-    panel.addSpacer(6);
-    const totals2 = row(panel, compact ? 31 : 33);
-    function stat(type, title, symbol) {
-      const group = row(totals2);
-      group.size = new Size(compact ? 115 : 126, 0);
-      const icon = SFSymbol.named(symbol);
-      if (icon) {
-        const image = group.addImage(icon.image);
-        image.imageSize = new Size(17, 15);
-        image.tintColor = new Color(C.secondary);
-        group.addSpacer(8);
-      }
-      const value = column(group);
-      label(value, title, Font.mediumSystemFont(10), C.secondary);
-      value.addSpacer(1);
-      label(value, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
+    panel.addSpacer(5);
+    const totals2 = row(panel, 19);
+    function stat(type, title) {
+      label(totals2, title, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
+      totals2.addSpacer(5);
+      label(totals2, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
     }
-    stat("distance", "\u0414\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F", "road.lanes");
+    stat("distance", "\u0414\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F");
     totals2.addSpacer();
     const divider = totals2.addStack();
-    divider.size = new Size(1, 22);
+    divider.size = new Size(1, 13);
     divider.backgroundColor = new Color(C.line);
     totals2.addSpacer();
-    stat("elevation", "\u041D\u0430\u0431\u043E\u0440 \u0432\u044B\u0441\u043E\u0442\u044B", "mountain.2.fill");
+    stat("elevation", "\u041D\u0430\u0431\u043E\u0440");
   }
   function tap(stack, title, id) {
     if (typeof stack.setAction === "function") stack.setAction(title, { id });
@@ -625,7 +687,14 @@ var CyclingWidget = (() => {
       Boolean(score && !pending)
     );
     top.addSpacer();
-    label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(compact ? 11 : 12), C.secondary);
+    const refresh = row(top);
+    tap(refresh, "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435 BLOCKS", "refresh");
+    label(
+      refresh,
+      weekRange(data.weekStart, data.weekEnd) + " \u21BB",
+      Font.semiboldSystemFont(compact ? 12 : 13),
+      C.secondary
+    );
     widget.addSpacer(compact ? 6 : 9);
     const panel = column(widget);
     panel.backgroundColor = new Color(C.panel);
@@ -633,18 +702,18 @@ var CyclingWidget = (() => {
     panel.setPadding(9, 12, 7, 12);
     const width = compact ? 77 : 80;
     const heading = row(panel);
-    const small = Font.boldSystemFont(10);
-    label(heading, "\u041F\u041E\u041A\u0410\u0417\u0410\u0422\u0415\u041B\u042C", small, C.secondary);
+    const small = Font.boldSystemFont(12);
+    label(heading, "\u041D\u0435\u0434\u0435\u043B\u044F", small, C.secondary);
     heading.addSpacer();
-    numberCell(heading, "\u0424\u0410\u041A\u0422", width, small, C.accent);
-    numberCell(heading, "\u041F\u041B\u0410\u041D", width, small, C.secondary);
+    numberCell(heading, "\u0424\u0430\u043A\u0442", width, small, C.accent);
+    numberCell(heading, "\u041F\u043B\u0430\u043D", width, small, C.secondary);
     panel.addSpacer(3);
     for (const [type, name] of plannedMetrics) {
       const actual = data.completed[type];
       const plan = data.planned[type];
-      const line = row(panel, compact ? 24 : 27);
+      const line = row(panel, compact ? 27 : 29);
       const caption = column(line);
-      label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
+      label(caption, name, Font.mediumSystemFont(compact ? 12 : 13));
       progress(caption, plan, actual);
       line.addSpacer();
       numberCell(
@@ -695,7 +764,7 @@ var CyclingWidget = (() => {
     const ride2 = data.todayRides[0];
     const heading = row(widget);
     tap(heading, "\u041E\u0446\u0435\u043D\u0438\u0442\u044C \u043F\u043E\u0435\u0437\u0434\u043A\u0443", "after");
-    label(heading, "\u041F\u041E\u0415\u0417\u0414\u041A\u0410 \u0421\u0415\u0413\u041E\u0414\u041D\u042F", Font.boldSystemFont(10), C.secondary);
+    label(heading, "\u041F\u041E\u0415\u0417\u0414\u041A\u0410 \u0421\u0415\u0413\u041E\u0414\u041D\u042F", Font.boldSystemFont(11.5), C.secondary);
     heading.addSpacer();
     const score = rating(ride2);
     label(heading, score ? `RPE ${score}/10` : "\u041E\u0446\u0435\u043D\u0438\u0442\u044C  \u203A", Font.boldSystemFont(12), C.accent);
@@ -714,7 +783,7 @@ var CyclingWidget = (() => {
     next.backgroundColor = new Color(C.panel);
     next.cornerRadius = 10;
     const line = row(next);
-    label(line, "\u0414\u0410\u041B\u0415\u0415", Font.boldSystemFont(10), C.secondary);
+    label(line, "\u0414\u0410\u041B\u0415\u0415", Font.boldSystemFont(11.5), C.secondary);
     line.addSpacer();
     const workout = data.nextWorkout;
     if (workout) {
@@ -735,7 +804,7 @@ var CyclingWidget = (() => {
     const today = workout?.date === formatDate(data.today);
     const rest = !today && !data.todayRides.length;
     const caption = rest && workout ? Number.isFinite(data.scores.prs) ? `\u0412\u041E\u0421\u0421\u0422\u0410\u041D\u041E\u0412\u041B\u0415\u041D\u0418\u0415 \xB7 ${data.scores.prs}/10` : "\u0421\u0415\u0413\u041E\u0414\u041D\u042F \u0411\u0415\u0417 \u0417\u0410\u0415\u0417\u0414\u0410" : "\u0421\u041B\u0415\u0414\u0423\u042E\u0429\u0410\u042F \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041A\u0410";
-    label(heading, caption, Font.boldSystemFont(10), C.secondary);
+    label(heading, caption, Font.boldSystemFont(11.5), C.secondary);
     heading.addSpacer();
     if (!workout) {
       widget.addSpacer(8);
@@ -763,8 +832,8 @@ var CyclingWidget = (() => {
     const details = [];
     if (workout.duration > 0) details.push(formatValue(workout.duration, "time"));
     if (Number.isFinite(workout.tss)) {
-      const load2 = formatValue(workout.tss, "load");
-      details.push(`${load2} TSS`);
+      const load = formatValue(workout.tss, "load");
+      details.push(`${load} TSS`);
     }
     if (Number.isFinite(workout.carbsGrams)) {
       const grams = String(workout.carbsGrams).replace(".", ",");
@@ -782,7 +851,7 @@ var CyclingWidget = (() => {
       chart.centerAlignImage();
       widget.addSpacer(3);
       const axis = row(widget);
-      const font = Font.mediumSystemFont(10);
+      const font = Font.mediumSystemFont(11.5);
       const seconds = data.intervals.reduce((sum2, step) => sum2 + step.duration, 0);
       for (let i = 0; i <= 4; i++) {
         if (i) axis.addSpacer();
@@ -814,7 +883,7 @@ var CyclingWidget = (() => {
     const anotherToday = data.nextWorkout?.date === formatDate(data.today);
     if (!showPlan && data.todayRides.length && !anotherToday) addResult(widget, data);
     else addWorkout(widget, data, compact);
-    widget.refreshAfterDate = new Date(Date.now() + CONFIG.refreshMinutes * 6e4);
+    widget.refreshAfterDate = new Date(data.refreshAt || Date.now() + CONFIG.refreshMinutes * 6e4);
     return widget;
   }
   function createErrorWidget(error) {
@@ -864,7 +933,7 @@ var CyclingWidget = (() => {
         widget.addSpacer(6);
         label(widget, "\u041E\u0431\u043D\u043E\u0432\u0438 \u043F\u043E\u0441\u043B\u0435 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0438\u0437\u0430\u0446\u0438\u0438 \u0441 BLOCKS.", Font.mediumSystemFont(12), C.secondary);
         widget.addSpacer();
-        control(row(widget), "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C", "home", 110, 36, true);
+        control(row(widget), "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C", "refresh", 110, 36, true);
         return widget;
       }
       widget.addSpacer();
@@ -889,7 +958,19 @@ var CyclingWidget = (() => {
         const numbers = row(widget);
         for (let n = first; n < first + 5; n++) {
           if (n !== first) numbers.addSpacer();
-          control(numbers, String(n), `rpe:${encodeURIComponent(ride2.id)}:${n}`, 47, 45, rating(ride2) === n, 19);
+          const selected = rating(ride2) === n;
+          const key2 = row(numbers);
+          key2.size = new Size(49, 46);
+          key2.cornerRadius = 12;
+          key2.backgroundColor = new Color(rpePalette[n - 1]);
+          if (selected) {
+            key2.borderWidth = 3;
+            key2.borderColor = new Color(C.accent);
+          }
+          key2.addSpacer();
+          label(key2, String(n), Font.boldSystemFont(20), n <= 2 ? "#FFFFFF" : "#172229");
+          key2.addSpacer();
+          tap(key2, `RPE ${n}`, `rpe:${encodeURIComponent(ride2.id)}:${n}`);
         }
         widget.addSpacer(7);
       }
@@ -898,59 +979,113 @@ var CyclingWidget = (() => {
     }
     return widget;
   }
-  var swatches = [
-    ["#FCE6E5", "#B21B19"],
-    ["#FDEEDF", "#A74A03"],
-    ["#FCF3D9", "#886100"],
-    ["#EEF4DC", "#506B09"],
-    ["#E1F4ED", "#006A59"]
+  var rpePalette = [
+    "#7E8CB0",
+    "#6E86C4",
+    "#6FA97F",
+    "#BAD5C9",
+    "#DFDCBB",
+    "#E2DCB7",
+    "#E1CAB6",
+    "#E0C2B4",
+    "#DFBAB6",
+    "#D1AFAF"
   ];
+  var choiceColors = ["#FF847D", "#FFB274", "#F5D17B", "#BBE77E", "#66DEC0"];
+  var questions = [
+    "\u041A\u0430\u043A \u0432\u044B \u0441\u0435\u0431\u044F \u0447\u0443\u0432\u0441\u0442\u0432\u0443\u0435\u0442\u0435 \u0441\u0435\u0433\u043E\u0434\u043D\u044F?",
+    "\u0421\u043A\u043E\u043B\u044C\u043A\u043E \u0443 \u0432\u0430\u0441 \u044D\u043D\u0435\u0440\u0433\u0438\u0438?",
+    "\u041A\u0430\u043A \u0432\u044B \u0441\u043F\u0430\u043B\u0438?",
+    "\u041A\u0430\u043A \u0447\u0443\u0432\u0441\u0442\u0432\u0443\u044E\u0442 \u0441\u0435\u0431\u044F \u043C\u044B\u0448\u0446\u044B?",
+    "\u041A\u0430\u043A\u043E\u0439 \u0443 \u0432\u0430\u0441 \u0443\u0440\u043E\u0432\u0435\u043D\u044C \u0441\u0442\u0440\u0435\u0441\u0441\u0430?",
+    "\u041A\u0430\u043A\u043E\u0435 \u0443 \u0432\u0430\u0441 \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043D\u0438\u0435?"
+  ];
+  function answerIndex(field, scores) {
+    const value = scores[field];
+    if (!Number.isFinite(value)) return -1;
+    return field === "prs" ? Math.round(value * 4 / 10) : value - 1;
+  }
+  function renderReview(widget, state, small) {
+    const top = row(widget);
+    label(top, "\u041F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043E\u0442\u0432\u0435\u0442\u043E\u0432", Font.boldSystemFont(18));
+    top.addSpacer();
+    control(top, "\u041E\u0442\u043C\u0435\u043D\u0430", "home", 75, 29, false, 13);
+    widget.addSpacer();
+    dailyFields.forEach(([field, title, answers], i) => {
+      const line = row(widget, small ? 30 : 34);
+      const index = answerIndex(field, state.draft);
+      label(line, i === 0 ? "\u0421\u0430\u043C\u043E\u0447\u0443\u0432\u0441\u0442\u0432\u0438\u0435" : title, Font.mediumSystemFont(14), C.secondary);
+      line.addSpacer();
+      label(
+        line,
+        (answers[index] || "\u041F\u0440\u043E\u043F\u0443\u0449\u0435\u043D\u043E") + "  \u203A",
+        Font.semiboldSystemFont(14),
+        choiceColors[index] || C.secondary
+      );
+      tap(line, "\u0418\u0437\u043C\u0435\u043D\u0438\u0442\u044C \u043E\u0442\u0432\u0435\u0442", "edit:" + field);
+    });
+    widget.addSpacer();
+    if (state.error) {
+      label(widget, state.error, Font.mediumSystemFont(12), choiceColors[0]);
+      widget.addSpacer(4);
+    }
+    const changed = dailyFields.some(([field]) => state.draft[field] !== state.scores[field]);
+    const bottom = row(widget);
+    control(bottom, "\u2039 \u041D\u0430\u0437\u0430\u0434", "back", 85, 34, false, 14);
+    bottom.addSpacer();
+    control(bottom, changed ? "\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C" : "\u0413\u043E\u0442\u043E\u0432\u043E", changed ? "submit" : "home", 149, 34, true, 15);
+  }
   function renderDaily(widget, state) {
     const screen = Device.screenSize();
     const small = Math.min(screen.width, screen.height) <= 375;
-    widget.setPadding(12, 11, 13, 11);
-    widget.backgroundColor = new Color("#E4E9ED");
-    const count = dailyFields.filter(([key2]) => Number.isInteger(state.draft[key2])).length;
-    for (const [field, title, labels] of dailyFields) {
-      const first = field === "prs";
-      const line = row(widget);
-      label(line, title, Font.boldSystemFont(first ? 14 : 11), "#182124");
-      line.addSpacer();
-      if (first) label(line, count + "/6", Font.mediumSystemFont(12), "#526164");
-      widget.addSpacer(3);
-      const choices = row(widget);
-      const value = state.draft[field];
-      const current = first ? Math.round(value * 4 / 10) : value - 1;
-      labels.forEach((text, i) => {
-        if (i) choices.addSpacer();
-        const n = first ? recoveryValues[i] : i + 1;
-        const selected = current === i;
-        const [bg, ink] = swatches[i];
-        const option = row(choices);
-        option.size = new Size(small ? 53 : 59, small ? 25 : 27);
-        option.backgroundColor = new Color(selected ? ink : bg);
-        option.cornerRadius = 8;
-        option.addSpacer();
-        const size = text.length >= 11 ? small ? 7.6 : 8.3 : text.length >= 9 ? small ? 8.4 : 9.2 : 10;
-        const answer = label(
-          option,
-          text,
-          Font.semiboldSystemFont(size),
-          selected ? "#FFFFFF" : ink
-        );
-        answer.minimumScaleFactor = 0.72;
-        option.addSpacer();
-        tap(option, title + " \u2014 " + text, `pick:${field}:${n}`);
-      });
-      widget.addSpacer();
-    }
-    const bottom = row(widget);
-    control(bottom, "\u041D\u0430\u0437\u0430\u0434", "home", 61, 28, false, 11);
-    bottom.addSpacer();
-    const changed = dailyFields.some(([key2]) => state.draft[key2] !== state.scores[key2]);
-    if (state.error) label(bottom, "\u041E\u0448\u0438\u0431\u043A\u0430 \u0441\u0432\u044F\u0437\u0438", Font.mediumSystemFont(10), "#B21B19");
-    bottom.addSpacer();
-    control(bottom, "\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C", changed ? "submit" : null, 112, 28, changed, 12);
+    const step = state.step ?? 0;
+    if (step === dailyFields.length) return renderReview(widget, state, small);
+    const [field, title, labels] = dailyFields[step];
+    const top = row(widget);
+    control(top, "\u2039 \u041D\u0430\u0437\u0430\u0434", step ? "back" : "home", 76, 29, false, 13);
+    top.addSpacer();
+    label(top, `\u0414\u043E \u0441\u0442\u0430\u0440\u0442\u0430   ${step + 1}/${dailyFields.length}`, Font.semiboldSystemFont(13), C.accent);
+    top.addSpacer();
+    control(top, "\u0417\u0430\u043A\u0440\u044B\u0442\u044C", "home", 76, 29, false, 13);
+    widget.addSpacer(9);
+    const steps = row(widget);
+    dailyFields.forEach(([key2], i) => {
+      if (i) steps.addSpacer();
+      const segment = steps.addStack();
+      segment.size = new Size(small ? 41 : 45, 3);
+      segment.cornerRadius = 1.5;
+      segment.backgroundColor = new Color(i === step ? C.accent : Number.isFinite(state.draft[key2]) ? "#739856" : C.line);
+    });
+    widget.addSpacer();
+    const question = label(widget, questions[step], Font.boldSystemFont(small ? 17 : 18));
+    question.lineLimit = 2;
+    widget.addSpacer();
+    const current = answerIndex(field, state.draft);
+    labels.forEach((text, i) => {
+      if (i) widget.addSpacer(5);
+      const selected = current === i;
+      const option = row(widget, small ? 33 : 37);
+      option.backgroundColor = new Color(selected ? choiceColors[i] : C.panel);
+      option.cornerRadius = 11;
+      option.addSpacer(13);
+      const dot = option.addStack();
+      dot.size = new Size(9, 9);
+      dot.cornerRadius = 4.5;
+      dot.backgroundColor = new Color(selected ? C.background : choiceColors[i]);
+      option.addSpacer(10);
+      label(option, text, Font.semiboldSystemFont(15), selected ? C.background : C.text);
+      option.addSpacer();
+      label(option, selected ? "\u2713" : "\u203A", Font.boldSystemFont(17), selected ? C.background : C.secondary);
+      option.addSpacer(14);
+      const n = field === "prs" ? recoveryValues[i] : i + 1;
+      tap(option, title + " \u2014 " + text, `pick:${field}:${n}`);
+    });
+    widget.addSpacer();
+    const skip = row(widget, 24);
+    skip.addSpacer();
+    label(skip, current < 0 ? "\u041F\u0440\u043E\u043F\u0443\u0441\u0442\u0438\u0442\u044C" : "\u041E\u0441\u0442\u0430\u0432\u0438\u0442\u044C \u043E\u0442\u0432\u0435\u0442", Font.mediumSystemFont(13), C.secondary);
+    skip.addSpacer();
+    tap(skip, "\u041F\u0435\u0440\u0435\u0439\u0442\u0438 \u0434\u0430\u043B\u044C\u0448\u0435", "skip:" + field);
   }
 
   // src/widget.js
@@ -962,12 +1097,12 @@ var CyclingWidget = (() => {
       }
       let widget;
       try {
-        const screen = config.runsInWidget && activeScreen();
+        const state = config.runsInWidget ? loadState() : null;
+        const screen = activeScreen(state);
         if (screen && screen.page !== "plan") {
           widget = createCheckin(screen);
         } else {
-          const data = await getBlocksData();
-          if (config.runsInWidget) rememberDashboard(data);
+          const data = await dashboard(state);
           widget = createWidget(data, screen?.page === "plan");
         }
       } catch (error) {

@@ -1,7 +1,16 @@
 const SCRIPT_URL =
   "https://raw.githubusercontent.com/vantuzov/cycling_widget/main/scriptable.js";
 
-async function run() {
+const CACHE_MS = 30 * 60 * 1000;
+
+async function widgetSource() {
+  const fm = FileManager.local();
+  const path = fm.joinPath(fm.cacheDirectory(), "cycling-widget-main-v5.js");
+  const cached = fm.fileExists(path) ? fm.readString(path) : "";
+  if (cached && (args.widgetAction?.id ||
+      (config.runsInWidget && Date.now() - fm.modificationDate(path).getTime() < CACHE_MS))) {
+    return cached;
+  }
   try {
     const request = new Request(SCRIPT_URL);
     request.timeoutInterval = 20;
@@ -20,6 +29,17 @@ async function run() {
       throw new Error("GitHub вернул содержимое, не похожее на скрипт виджета");
     }
 
+    fm.writeString(path, source);
+    return source;
+  } catch (error) {
+    if (cached && config.runsInWidget) return cached;
+    throw error;
+  }
+}
+
+async function run() {
+  try {
+    const source = await widgetSource();
     await eval(source);
   } catch (error) {
     const widget = new ListWidget();

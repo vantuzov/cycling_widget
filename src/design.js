@@ -99,32 +99,20 @@ function addRideTotals(panel, completed, compact) {
   const rule = row(panel, 1);
   rule.backgroundColor = new Color(C.line);
   rule.addSpacer();
-  panel.addSpacer(6);
-
-  const totals = row(panel, compact ? 31 : 33);
-  function stat(type, title, symbol) {
-    const group = row(totals);
-    group.size = new Size(compact ? 115 : 126, 0);
-    const icon = SFSymbol.named(symbol);
-    if (icon) {
-      const image = group.addImage(icon.image);
-      image.imageSize = new Size(17, 15);
-      image.tintColor = new Color(C.secondary);
-      group.addSpacer(8);
-    }
-    const value = column(group);
-    label(value, title, Font.mediumSystemFont(10), C.secondary);
-    value.addSpacer(1);
-    label(value, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
+  panel.addSpacer(5);
+  const totals = row(panel, 19);
+  function stat(type, title) {
+    label(totals, title, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
+    totals.addSpacer(5);
+    label(totals, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
   }
-
-  stat("distance", "Дистанция", "road.lanes");
+  stat("distance", "Дистанция");
   totals.addSpacer();
   const divider = totals.addStack();
-  divider.size = new Size(1, 22);
+  divider.size = new Size(1, 13);
   divider.backgroundColor = new Color(C.line);
   totals.addSpacer();
-  stat("elevation", "Набор высоты", "mountain.2.fill");
+  stat("elevation", "Набор");
 }
 
 function tap(stack, title, id) {
@@ -159,7 +147,10 @@ function addWeek(widget, data, compact, showPlan) {
   checkinButton(top, "after", score && !pending ? `RPE ${score}` : "После",
     "flag.fill", pending, Boolean(score && !pending));
   top.addSpacer();
-  label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(compact ? 11 : 12), C.secondary);
+  const refresh = row(top);
+  tap(refresh, "Обновить данные BLOCKS", "refresh");
+  label(refresh, weekRange(data.weekStart, data.weekEnd) + " ↻",
+    Font.semiboldSystemFont(compact ? 12 : 13), C.secondary);
 
   widget.addSpacer(compact ? 6 : 9);
   const panel = column(widget);
@@ -168,19 +159,19 @@ function addWeek(widget, data, compact, showPlan) {
   panel.setPadding(9, 12, 7, 12);
   const width = compact ? 77 : 80;
   const heading = row(panel);
-  const small = Font.boldSystemFont(10);
-  label(heading, "ПОКАЗАТЕЛЬ", small, C.secondary);
+  const small = Font.boldSystemFont(12);
+  label(heading, "Неделя", small, C.secondary);
   heading.addSpacer();
-  numberCell(heading, "ФАКТ", width, small, C.accent);
-  numberCell(heading, "ПЛАН", width, small, C.secondary);
+  numberCell(heading, "Факт", width, small, C.accent);
+  numberCell(heading, "План", width, small, C.secondary);
   panel.addSpacer(3);
 
   for (const [type, name] of plannedMetrics) {
     const actual = data.completed[type];
     const plan = data.planned[type];
-    const line = row(panel, compact ? 24 : 27);
+    const line = row(panel, compact ? 27 : 29);
     const caption = column(line);
-    label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
+    label(caption, name, Font.mediumSystemFont(compact ? 12 : 13));
     progress(caption, plan, actual);
     line.addSpacer();
     numberCell(line, formatValue(actual, type), width, Font.boldSystemFont(compact ? 13 : 14),
@@ -229,7 +220,7 @@ function addResult(widget, data) {
   const ride = data.todayRides[0];
   const heading = row(widget);
   tap(heading, "Оценить поездку", "after");
-  label(heading, "ПОЕЗДКА СЕГОДНЯ", Font.boldSystemFont(10), C.secondary);
+  label(heading, "ПОЕЗДКА СЕГОДНЯ", Font.boldSystemFont(11.5), C.secondary);
   heading.addSpacer();
   const score = rating(ride);
   label(heading, score ? `RPE ${score}/10` : "Оценить  ›", Font.boldSystemFont(12), C.accent);
@@ -248,7 +239,7 @@ function addResult(widget, data) {
   next.backgroundColor = new Color(C.panel);
   next.cornerRadius = 10;
   const line = row(next);
-  label(line, "ДАЛЕЕ", Font.boldSystemFont(10), C.secondary);
+  label(line, "ДАЛЕЕ", Font.boldSystemFont(11.5), C.secondary);
   line.addSpacer();
   const workout = data.nextWorkout;
   if (workout) {
@@ -269,7 +260,7 @@ function addWorkout(widget, data, compact) {
   const caption = rest && workout
     ? (Number.isFinite(data.scores.prs) ? `ВОССТАНОВЛЕНИЕ · ${data.scores.prs}/10` : "СЕГОДНЯ БЕЗ ЗАЕЗДА")
     : "СЛЕДУЮЩАЯ ТРЕНИРОВКА";
-  label(heading, caption, Font.boldSystemFont(10), C.secondary);
+  label(heading, caption, Font.boldSystemFont(11.5), C.secondary);
   heading.addSpacer();
   if (!workout) {
     widget.addSpacer(8);
@@ -315,7 +306,7 @@ function addWorkout(widget, data, compact) {
     chart.centerAlignImage();
     widget.addSpacer(3);
     const axis = row(widget);
-    const font = Font.mediumSystemFont(10);
+    const font = Font.mediumSystemFont(11.5);
     const seconds = data.intervals.reduce((sum, step) => sum + step.duration, 0);
     for (let i = 0; i <= 4; i++) {
       if (i) axis.addSpacer();
@@ -344,7 +335,7 @@ export function createWidget(data, showPlan = false) {
   const anotherToday = data.nextWorkout?.date === formatDate(data.today);
   if (!showPlan && data.todayRides.length && !anotherToday) addResult(widget, data);
   else addWorkout(widget, data, compact);
-  widget.refreshAfterDate = new Date(Date.now() + CONFIG.refreshMinutes * 60000);
+  widget.refreshAfterDate = new Date(data.refreshAt || Date.now() + CONFIG.refreshMinutes * 60000);
   return widget;
 }
 
@@ -393,7 +384,7 @@ export function createCheckin(state) {
       widget.addSpacer(6);
       label(widget, "Обнови после синхронизации с BLOCKS.", Font.mediumSystemFont(12), C.secondary);
       widget.addSpacer();
-      control(row(widget), "Обновить", "home", 110, 36, true);
+      control(row(widget), "Обновить", "refresh", 110, 36, true);
       return widget;
     }
     widget.addSpacer();
@@ -414,7 +405,19 @@ export function createCheckin(state) {
       const numbers = row(widget);
       for (let n = first; n < first + 5; n++) {
         if (n !== first) numbers.addSpacer();
-        control(numbers, String(n), `rpe:${encodeURIComponent(ride.id)}:${n}`, 47, 45, rating(ride) === n, 19);
+        const selected = rating(ride) === n;
+        const key = row(numbers);
+        key.size = new Size(49, 46);
+        key.cornerRadius = 12;
+        key.backgroundColor = new Color(rpePalette[n - 1]);
+        if (selected) {
+          key.borderWidth = 3;
+          key.borderColor = new Color(C.accent);
+        }
+        key.addSpacer();
+        label(key, String(n), Font.boldSystemFont(20), n <= 2 ? "#FFFFFF" : "#172229");
+        key.addSpacer();
+        tap(key, `RPE ${n}`, `rpe:${encodeURIComponent(ride.id)}:${n}`);
       }
       widget.addSpacer(7);
     }
@@ -424,52 +427,104 @@ export function createCheckin(state) {
   return widget;
 }
 
-const swatches = [
-  ["#FCE6E5", "#B21B19"], ["#FDEEDF", "#A74A03"], ["#FCF3D9", "#886100"],
-  ["#EEF4DC", "#506B09"], ["#E1F4ED", "#006A59"],
+// BLOCKS RPE colors, from easy to maximum effort.
+const rpePalette = [
+  "#7E8CB0", "#6E86C4", "#6FA97F", "#BAD5C9", "#DFDCBB",
+  "#E2DCB7", "#E1CAB6", "#E0C2B4", "#DFBAB6", "#D1AFAF",
 ];
+const choiceColors = ["#FF847D", "#FFB274", "#F5D17B", "#BBE77E", "#66DEC0"];
+const questions = [
+  "Как вы себя чувствуете сегодня?",
+  "Сколько у вас энергии?",
+  "Как вы спали?",
+  "Как чувствуют себя мышцы?",
+  "Какой у вас уровень стресса?",
+  "Какое у вас настроение?",
+];
+
+function answerIndex(field, scores) {
+  const value = scores[field];
+  if (!Number.isFinite(value)) return -1;
+  return field === "prs" ? Math.round(value * 4 / 10) : value - 1;
+}
+
+function renderReview(widget, state, small) {
+  const top = row(widget);
+  label(top, "Проверка ответов", Font.boldSystemFont(18));
+  top.addSpacer();
+  control(top, "Отмена", "home", 75, 29, false, 13);
+  widget.addSpacer();
+  dailyFields.forEach(([field, title, answers], i) => {
+    const line = row(widget, small ? 30 : 34);
+    const index = answerIndex(field, state.draft);
+    label(line, i === 0 ? "Самочувствие" : title, Font.mediumSystemFont(14), C.secondary);
+    line.addSpacer();
+    label(line, (answers[index] || "Пропущено") + "  ›", Font.semiboldSystemFont(14),
+      choiceColors[index] || C.secondary);
+    tap(line, "Изменить ответ", "edit:" + field);
+  });
+  widget.addSpacer();
+  if (state.error) {
+    label(widget, state.error, Font.mediumSystemFont(12), choiceColors[0]);
+    widget.addSpacer(4);
+  }
+  const changed = dailyFields.some(([field]) => state.draft[field] !== state.scores[field]);
+  const bottom = row(widget);
+  control(bottom, "‹ Назад", "back", 85, 34, false, 14);
+  bottom.addSpacer();
+  control(bottom, changed ? "Сохранить" : "Готово", changed ? "submit" : "home", 149, 34, true, 15);
+}
 
 function renderDaily(widget, state) {
   const screen = Device.screenSize();
   const small = Math.min(screen.width, screen.height) <= 375;
-  widget.setPadding(12, 11, 13, 11);
-  widget.backgroundColor = new Color("#E4E9ED");
-  const count = dailyFields.filter(([key]) => Number.isInteger(state.draft[key])).length;
-  for (const [field, title, labels] of dailyFields) {
-    const first = field === "prs";
-    const line = row(widget);
-    label(line, title, Font.boldSystemFont(first ? 14 : 11), "#182124");
-    line.addSpacer();
-    if (first) label(line, count + "/6", Font.mediumSystemFont(12), "#526164");
-    widget.addSpacer(3);
-    const choices = row(widget);
-    const value = state.draft[field];
-    const current = first ? Math.round(value * 4 / 10) : value - 1;
-    labels.forEach((text, i) => {
-      if (i) choices.addSpacer();
-      const n = first ? recoveryValues[i] : i + 1;
-      const selected = current === i;
-      const [bg, ink] = swatches[i];
-      const option = row(choices);
-      option.size = new Size(small ? 53 : 59, small ? 25 : 27);
-      option.backgroundColor = new Color(selected ? ink : bg);
-      option.cornerRadius = 8;
-      option.addSpacer();
-      const size = text.length >= 11 ? (small ? 7.6 : 8.3) :
-        text.length >= 9 ? (small ? 8.4 : 9.2) : 10;
-      const answer = label(option, text, Font.semiboldSystemFont(size),
-        selected ? "#FFFFFF" : ink);
-      answer.minimumScaleFactor = 0.72;
-      option.addSpacer();
-      tap(option, title + " — " + text, `pick:${field}:${n}`);
-    });
-    widget.addSpacer();
-  }
-  const bottom = row(widget);
-  control(bottom, "Назад", "home", 61, 28, false, 11);
-  bottom.addSpacer();
-  const changed = dailyFields.some(([key]) => state.draft[key] !== state.scores[key]);
-  if (state.error) label(bottom, "Ошибка связи", Font.mediumSystemFont(10), "#B21B19");
-  bottom.addSpacer();
-  control(bottom, "Сохранить", changed ? "submit" : null, 112, 28, changed, 12);
+  const step = state.step ?? 0;
+  if (step === dailyFields.length) return renderReview(widget, state, small);
+  const [field, title, labels] = dailyFields[step];
+  const top = row(widget);
+  control(top, "‹ Назад", step ? "back" : "home", 76, 29, false, 13);
+  top.addSpacer();
+  label(top, `До старта   ${step + 1}/${dailyFields.length}`, Font.semiboldSystemFont(13), C.accent);
+  top.addSpacer();
+  control(top, "Закрыть", "home", 76, 29, false, 13);
+  widget.addSpacer(9);
+  const steps = row(widget);
+  dailyFields.forEach(([key], i) => {
+    if (i) steps.addSpacer();
+    const segment = steps.addStack();
+    segment.size = new Size(small ? 41 : 45, 3);
+    segment.cornerRadius = 1.5;
+    segment.backgroundColor = new Color(i === step ? C.accent :
+      Number.isFinite(state.draft[key]) ? "#739856" : C.line);
+  });
+  widget.addSpacer();
+  const question = label(widget, questions[step], Font.boldSystemFont(small ? 17 : 18));
+  question.lineLimit = 2;
+  widget.addSpacer();
+  const current = answerIndex(field, state.draft);
+  labels.forEach((text, i) => {
+    if (i) widget.addSpacer(5);
+    const selected = current === i;
+    const option = row(widget, small ? 33 : 37);
+    option.backgroundColor = new Color(selected ? choiceColors[i] : C.panel);
+    option.cornerRadius = 11;
+    option.addSpacer(13);
+    const dot = option.addStack();
+    dot.size = new Size(9, 9);
+    dot.cornerRadius = 4.5;
+    dot.backgroundColor = new Color(selected ? C.background : choiceColors[i]);
+    option.addSpacer(10);
+    label(option, text, Font.semiboldSystemFont(15), selected ? C.background : C.text);
+    option.addSpacer();
+    label(option, selected ? "✓" : "›", Font.boldSystemFont(17), selected ? C.background : C.secondary);
+    option.addSpacer(14);
+    const n = field === "prs" ? recoveryValues[i] : i + 1;
+    tap(option, title + " — " + text, `pick:${field}:${n}`);
+  });
+  widget.addSpacer();
+  const skip = row(widget, 24);
+  skip.addSpacer();
+  label(skip, current < 0 ? "Пропустить" : "Оставить ответ", Font.mediumSystemFont(13), C.secondary);
+  skip.addSpacer();
+  tap(skip, "Перейти дальше", "skip:" + field);
 }
