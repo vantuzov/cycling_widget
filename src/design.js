@@ -103,7 +103,7 @@ function addWeek(widget, data, compact) {
     icon.imageSize = new Size(24, 19);
     top.addSpacer(7);
   }
-  label(top, "За неделю", Font.boldSystemFont(17));
+  label(top, data.source || "Intervals.icu", Font.boldSystemFont(16));
   top.addSpacer();
   label(top, weekRange(data.weekStart, data.weekEnd), Font.semiboldSystemFont(13), C.secondary);
 
@@ -112,7 +112,7 @@ function addWeek(widget, data, compact) {
   panel.backgroundColor = new Color(C.panel);
   panel.cornerRadius = 15;
   panel.setPadding(9, 12, 7, 12);
-  const width = compact ? 68 : 80;
+  const width = compact ? 77 : 80;
   const heading = row(panel);
   const small = Font.boldSystemFont(10);
   label(heading, "ПОКАЗАТЕЛЬ", small, C.secondary);
@@ -126,12 +126,12 @@ function addWeek(widget, data, compact) {
     const plan = data.planned[type];
     const line = row(panel, compact ? 24 : 27);
     const caption = column(line);
-    label(caption, name, Font.mediumSystemFont(compact ? 11 : 12));
+    label(caption, type === "load" && data.source === "BLOCKS" ? "Нагрузка, TSS" : name, Font.mediumSystemFont(compact ? 11 : 12));
     progress(caption, plan, actual);
     line.addSpacer();
-    numberCell(line, formatValue(actual, type), width, Font.boldSystemFont(14),
+    numberCell(line, formatValue(actual, type), width, Font.boldSystemFont(compact ? 13 : 14),
       actual == null ? C.secondary : C.accent);
-    numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(13), C.secondary);
+    numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
   }
 }
 
@@ -209,7 +209,8 @@ function addWorkout(widget, data, compact) {
   const details = [];
   if (workout.moving_time > 0) details.push(formatValue(workout.moving_time, "time"));
   if (Number.isFinite(workout.icu_training_load)) {
-    details.push(`Нагрузка ${formatValue(workout.icu_training_load, "load")}`);
+    const load = formatValue(workout.icu_training_load, "load");
+    details.push(data.source === "BLOCKS" ? `${load} TSS` : `Нагрузка ${load}`);
   }
   if (peak) details.push(`Пик ${Math.round(peak)} Вт`);
   if (details.length) {
@@ -235,7 +236,7 @@ function addWorkout(widget, data, compact) {
   } else {
     name.lineLimit = 2;
     const missing = data.intervals.some(step => step.needsFtp);
-    label(widget, missing ? "Для расчёта мощности нужен FTP" : "В плане нет заданной мощности",
+    label(widget, data.chartError || (missing ? "Для расчёта мощности нужен FTP" : "В плане нет заданной мощности"),
       Font.systemFont(12), C.secondary);
     widget.addSpacer();
   }
