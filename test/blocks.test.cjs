@@ -4,7 +4,7 @@ const esbuild = require("esbuild");
 const vm = require("node:vm");
 
 const bundle = esbuild.buildSync({
-  entryPoints: ["src/blocks.js"], bundle: true, write: false, format: "cjs", target: "es2020",
+  entryPoints: ["src/blocks/client.js"], bundle: true, write: false, format: "cjs", target: "es2020",
 }).outputFiles[0].text;
 
 function load(environment = {}) {

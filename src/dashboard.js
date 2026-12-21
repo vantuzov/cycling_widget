@@ -1,6 +1,6 @@
-import { getBlocksData } from "./blocks.js";
+import { getBlocksData } from "./blocks/client.js";
 import { rememberDashboard } from "./checkin.js";
-import { getDates, formatDate } from "./training.js";
+import { getDates, formatDate } from "./core/training.js";
 import { CONFIG } from "./config.js";
 
 const ttl = CONFIG.refreshMinutes * 60000;

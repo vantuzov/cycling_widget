@@ -23,7 +23,7 @@ var CyclingWidget = (() => {
     main: () => main
   });
 
-  // src/status.js
+  // src/core/status.js
   function readinessScores(entry) {
     const values = {
       sleep_quality: entry?.sleepQuality ?? entry?.sleep_quality,
@@ -63,7 +63,7 @@ var CyclingWidget = (() => {
     refreshMinutes: 30
   };
 
-  // src/mcp.js
+  // src/blocks/mcp.js
   var ENDPOINT = "https://blocks.zone/api/mcp";
   var VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
   var TokenError = class extends Error {
@@ -155,7 +155,7 @@ var CyclingWidget = (() => {
     };
   }
 
-  // src/training.js
+  // src/core/training.js
   function formatDate(date) {
     const pad = (n) => String(n).padStart(2, "0");
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -241,7 +241,7 @@ var CyclingWidget = (() => {
     };
   }
 
-  // src/blocks.js
+  // src/blocks/client.js
   var KEY = "blocks_mcp_token";
   function scaled(value, factor) {
     return Number.isFinite(value) ? Math.round(value * factor) : null;
@@ -544,7 +544,7 @@ var CyclingWidget = (() => {
     return data;
   }
 
-  // src/design.js
+  // src/ui/common.js
   var C = {
     background: "#0D1116",
     panel: "#192028",
@@ -554,11 +554,32 @@ var CyclingWidget = (() => {
     accent: "#BEF56D",
     tint: "#253423"
   };
+  function label(parent, text, font, color = C.text) {
+    const view = parent.addText(text);
+    view.font = font;
+    view.textColor = new Color(color);
+    view.lineLimit = 1;
+    view.minimumScaleFactor = 0.75;
+    return view;
+  }
+  function row(parent, height = 0) {
+    const view = parent.addStack();
+    view.layoutHorizontally();
+    view.centerAlignContent();
+    if (height) view.size = new Size(0, height);
+    return view;
+  }
+  function column(parent) {
+    const view = parent.addStack();
+    view.layoutVertically();
+    return view;
+  }
+  function tap(stack, title, id) {
+    if (typeof stack.setAction === "function") stack.setAction(title, { id });
+  }
+
+  // src/ui/format.js
   var months = ["\u044F\u043D\u0432", "\u0444\u0435\u0432", "\u043C\u0430\u0440", "\u0430\u043F\u0440", "\u043C\u0430\u044F", "\u0438\u044E\u043D", "\u0438\u044E\u043B", "\u0430\u0432\u0433", "\u0441\u0435\u043D", "\u043E\u043A\u0442", "\u043D\u043E\u044F", "\u0434\u0435\u043A"];
-  var plannedMetrics = [
-    ["time", "\u0412\u0440\u0435\u043C\u044F"],
-    ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430, TSS"]
-  ];
   function shortDate(date) {
     return `${date.getDate()} ${months[date.getMonth()]}`;
   }
@@ -588,145 +609,8 @@ var CyclingWidget = (() => {
     if (type === "elevation") return `${Math.round(value)} \u043C`;
     return String(Math.round(value));
   }
-  function label(parent, text, font, color = C.text) {
-    const view = parent.addText(text);
-    view.font = font;
-    view.textColor = new Color(color);
-    view.lineLimit = 1;
-    view.minimumScaleFactor = 0.75;
-    return view;
-  }
-  function row(parent, height = 0) {
-    const view = parent.addStack();
-    view.layoutHorizontally();
-    view.centerAlignContent();
-    if (height) view.size = new Size(0, height);
-    return view;
-  }
-  function column(parent) {
-    const view = parent.addStack();
-    view.layoutVertically();
-    return view;
-  }
-  function numberCell(parent, text, width, font, color) {
-    const cell = row(parent);
-    cell.size = new Size(width, 0);
-    cell.addSpacer();
-    label(cell, text, font, color);
-  }
-  function progress(parent, planned, actual) {
-    if (!(planned > 0) || !Number.isFinite(actual)) return;
-    const width = 72;
-    const filled = Math.round(width * Math.min(1, actual / planned));
-    parent.addSpacer(3);
-    const track = row(parent, 3);
-    track.size = new Size(width, 3);
-    track.cornerRadius = 1.5;
-    track.backgroundColor = new Color(C.line);
-    if (filled) {
-      const fill = track.addStack();
-      fill.size = new Size(filled, 3);
-      fill.backgroundColor = new Color(C.accent);
-      fill.cornerRadius = 1.5;
-    }
-    track.addSpacer();
-  }
-  function addRideTotals(panel, completed, compact) {
-    panel.addSpacer(5);
-    const rule = row(panel, 1);
-    rule.backgroundColor = new Color(C.line);
-    rule.addSpacer();
-    panel.addSpacer(5);
-    const totals2 = row(panel, 19);
-    function stat(type, title) {
-      label(totals2, title, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
-      totals2.addSpacer(5);
-      label(totals2, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
-    }
-    stat("distance", "\u0414\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F");
-    totals2.addSpacer();
-    const divider = totals2.addStack();
-    divider.size = new Size(1, 13);
-    divider.backgroundColor = new Color(C.line);
-    totals2.addSpacer();
-    stat("elevation", "\u041D\u0430\u0431\u043E\u0440");
-  }
-  function tap(stack, title, id) {
-    if (typeof stack.setAction === "function") stack.setAction(title, { id });
-  }
-  function checkinButton(parent, action, title, symbol, active, done) {
-    const button = row(parent);
-    tap(button, title, action);
-    button.setPadding(6, 9, 6, 9);
-    button.cornerRadius = 13;
-    button.backgroundColor = new Color(active ? C.accent : done ? C.tint : C.panel);
-    const color = active ? C.background : done ? C.accent : C.secondary;
-    const icon = SFSymbol.named(done ? "checkmark.circle.fill" : symbol);
-    if (icon) {
-      const image = button.addImage(icon.image);
-      image.imageSize = new Size(14, 14);
-      image.tintColor = new Color(color);
-      button.addSpacer(4);
-    }
-    label(button, title, Font.semiboldSystemFont(12), color);
-  }
-  function addWeek(widget, data, compact, showPlan) {
-    const top = row(widget);
-    const before = Object.keys(data.scores).length > 0;
-    const pending = data.todayRides.some((ride2) => !rating(ride2));
-    const score = rating(data.todayRides[0]);
-    if (showPlan) checkinButton(top, "home", "\u041D\u0430\u0437\u0430\u0434", "chevron.left", true, false);
-    else checkinButton(top, "before", "\u0414\u043E \u0441\u0442\u0430\u0440\u0442\u0430", "sun.max.fill", !before && !data.todayRides.length, before);
-    top.addSpacer(6);
-    checkinButton(
-      top,
-      "after",
-      score && !pending ? `RPE ${score}` : "\u041F\u043E\u0441\u043B\u0435",
-      "flag.fill",
-      pending,
-      Boolean(score && !pending)
-    );
-    top.addSpacer();
-    const refresh = row(top);
-    tap(refresh, "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435 BLOCKS", "refresh");
-    label(
-      refresh,
-      weekRange(data.weekStart, data.weekEnd) + " \u21BB",
-      Font.semiboldSystemFont(compact ? 12 : 13),
-      C.secondary
-    );
-    widget.addSpacer(compact ? 6 : 9);
-    const panel = column(widget);
-    panel.backgroundColor = new Color(C.panel);
-    panel.cornerRadius = 15;
-    panel.setPadding(9, 12, 7, 12);
-    const width = compact ? 77 : 80;
-    const heading = row(panel);
-    const small = Font.boldSystemFont(12);
-    label(heading, "\u041D\u0435\u0434\u0435\u043B\u044F", small, C.secondary);
-    heading.addSpacer();
-    numberCell(heading, "\u0424\u0430\u043A\u0442", width, small, C.accent);
-    numberCell(heading, "\u041F\u043B\u0430\u043D", width, small, C.secondary);
-    panel.addSpacer(3);
-    for (const [type, name] of plannedMetrics) {
-      const actual = data.completed[type];
-      const plan = data.planned[type];
-      const line = row(panel, compact ? 27 : 29);
-      const caption = column(line);
-      label(caption, name, Font.mediumSystemFont(compact ? 12 : 13));
-      progress(caption, plan, actual);
-      line.addSpacer();
-      numberCell(
-        line,
-        formatValue(actual, type),
-        width,
-        Font.boldSystemFont(compact ? 13 : 14),
-        actual == null ? C.secondary : C.accent
-      );
-      numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
-    }
-    addRideTotals(panel, data.completed, compact);
-  }
+
+  // src/ui/workout.js
   function powerChart(intervals, peak, compact) {
     const width = 360;
     const height = compact ? 48 : 62;
@@ -871,6 +755,128 @@ var CyclingWidget = (() => {
       widget.addSpacer();
     }
   }
+
+  // src/ui/overview.js
+  var plannedMetrics = [
+    ["time", "\u0412\u0440\u0435\u043C\u044F"],
+    ["load", "\u041D\u0430\u0433\u0440\u0443\u0437\u043A\u0430, TSS"]
+  ];
+  function numberCell(parent, text, width, font, color) {
+    const cell = row(parent);
+    cell.size = new Size(width, 0);
+    cell.addSpacer();
+    label(cell, text, font, color);
+  }
+  function progress(parent, planned, actual) {
+    if (!(planned > 0) || !Number.isFinite(actual)) return;
+    const width = 72;
+    const filled = Math.round(width * Math.min(1, actual / planned));
+    parent.addSpacer(3);
+    const track = row(parent, 3);
+    track.size = new Size(width, 3);
+    track.cornerRadius = 1.5;
+    track.backgroundColor = new Color(C.line);
+    if (filled) {
+      const fill = track.addStack();
+      fill.size = new Size(filled, 3);
+      fill.backgroundColor = new Color(C.accent);
+      fill.cornerRadius = 1.5;
+    }
+    track.addSpacer();
+  }
+  function addRideTotals(panel, completed, compact) {
+    panel.addSpacer(5);
+    const rule = row(panel, 1);
+    rule.backgroundColor = new Color(C.line);
+    rule.addSpacer();
+    panel.addSpacer(5);
+    const totals2 = row(panel, 19);
+    function stat(type, title) {
+      label(totals2, title, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
+      totals2.addSpacer(5);
+      label(totals2, formatValue(completed[type], type), Font.semiboldSystemFont(compact ? 13 : 14));
+    }
+    stat("distance", "\u0414\u0438\u0441\u0442\u0430\u043D\u0446\u0438\u044F");
+    totals2.addSpacer();
+    const divider = totals2.addStack();
+    divider.size = new Size(1, 13);
+    divider.backgroundColor = new Color(C.line);
+    totals2.addSpacer();
+    stat("elevation", "\u041D\u0430\u0431\u043E\u0440");
+  }
+  function checkinButton(parent, action, title, symbol, active, done) {
+    const button = row(parent);
+    tap(button, title, action);
+    button.setPadding(6, 9, 6, 9);
+    button.cornerRadius = 13;
+    button.backgroundColor = new Color(active ? C.accent : done ? C.tint : C.panel);
+    const color = active ? C.background : done ? C.accent : C.secondary;
+    const icon = SFSymbol.named(done ? "checkmark.circle.fill" : symbol);
+    if (icon) {
+      const image = button.addImage(icon.image);
+      image.imageSize = new Size(14, 14);
+      image.tintColor = new Color(color);
+      button.addSpacer(4);
+    }
+    label(button, title, Font.semiboldSystemFont(12), color);
+  }
+  function addWeek(widget, data, compact, showPlan) {
+    const top = row(widget);
+    const before = Object.keys(data.scores).length > 0;
+    const pending = data.todayRides.some((ride2) => !rating(ride2));
+    const score = rating(data.todayRides[0]);
+    if (showPlan) checkinButton(top, "home", "\u041D\u0430\u0437\u0430\u0434", "chevron.left", true, false);
+    else checkinButton(top, "before", "\u0414\u043E \u0441\u0442\u0430\u0440\u0442\u0430", "sun.max.fill", !before && !data.todayRides.length, before);
+    top.addSpacer(6);
+    checkinButton(
+      top,
+      "after",
+      score && !pending ? `RPE ${score}` : "\u041F\u043E\u0441\u043B\u0435",
+      "flag.fill",
+      pending,
+      Boolean(score && !pending)
+    );
+    top.addSpacer();
+    const refresh = row(top);
+    tap(refresh, "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0434\u0430\u043D\u043D\u044B\u0435 BLOCKS", "refresh");
+    label(
+      refresh,
+      weekRange(data.weekStart, data.weekEnd) + " \u21BB",
+      Font.semiboldSystemFont(compact ? 12 : 13),
+      C.secondary
+    );
+    widget.addSpacer(compact ? 6 : 9);
+    const panel = column(widget);
+    panel.backgroundColor = new Color(C.panel);
+    panel.cornerRadius = 15;
+    panel.setPadding(9, 12, 7, 12);
+    const width = compact ? 77 : 80;
+    const heading = row(panel);
+    const small = Font.boldSystemFont(12);
+    label(heading, "\u041D\u0435\u0434\u0435\u043B\u044F", small, C.secondary);
+    heading.addSpacer();
+    numberCell(heading, "\u0424\u0430\u043A\u0442", width, small, C.accent);
+    numberCell(heading, "\u041F\u043B\u0430\u043D", width, small, C.secondary);
+    panel.addSpacer(3);
+    for (const [type, name] of plannedMetrics) {
+      const actual = data.completed[type];
+      const plan = data.planned[type];
+      const line = row(panel, compact ? 27 : 29);
+      const caption = column(line);
+      label(caption, name, Font.mediumSystemFont(compact ? 12 : 13));
+      progress(caption, plan, actual);
+      line.addSpacer();
+      numberCell(
+        line,
+        formatValue(actual, type),
+        width,
+        Font.boldSystemFont(compact ? 13 : 14),
+        actual == null ? C.secondary : C.accent
+      );
+      numberCell(line, formatValue(plan, type), width, Font.mediumSystemFont(compact ? 12 : 13), C.secondary);
+    }
+    addRideTotals(panel, data.completed, compact);
+  }
   function createWidget(data, showPlan = false) {
     const widget = new ListWidget();
     widget.backgroundColor = new Color(C.background);
@@ -904,6 +910,8 @@ var CyclingWidget = (() => {
     widget.refreshAfterDate = new Date(Date.now() + 10 * 6e4);
     return widget;
   }
+
+  // src/ui/checkin.js
   function control(parent, title, id, width, height, selected, size = 15) {
     const box = row(parent);
     box.size = new Size(width, height);

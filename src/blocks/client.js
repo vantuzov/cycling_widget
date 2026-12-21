@@ -1,7 +1,7 @@
-import { readinessScores, ridesOn, zoneColors } from "./status.js";
-import { CONFIG } from "./config.js";
+import { readinessScores, ridesOn, zoneColors } from "../core/status.js";
+import { CONFIG } from "../config.js";
 import { connect, TokenError } from "./mcp.js";
-import { formatDate, getDates, summarize, workoutIntervals } from "./training.js";
+import { formatDate, getDates, summarize, workoutIntervals } from "../core/training.js";
 
 const KEY = "blocks_mcp_token";
 

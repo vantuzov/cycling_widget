@@ -1,5 +1,5 @@
-import { checkinClient } from "./blocks.js";
-import { formatDate } from "./training.js";
+import { checkinClient } from "./blocks/client.js";
+import { formatDate } from "./core/training.js";
 
 // BLOCKS exposes PRS as 0–10. Approximate the five labels at equal intervals.
 export const recoveryValues = [0, 3, 5, 8, 10];

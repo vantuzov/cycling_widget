@@ -10,7 +10,7 @@ function bundle(entry, format) {
 }
 
 const training = {};
-new Function("module", bundle("src/training.js", "cjs"))(training);
+new Function("module", bundle("src/core/training.js", "cjs"))(training);
 const { formatDate, getDates, summarize, workoutIntervals } = training.exports;
 const dates = getDates(new Date(2027, 0, 3, 23, 55), 14);
 const ride = { date: "2027-01-03", time: "08:00", duration: 3600 };

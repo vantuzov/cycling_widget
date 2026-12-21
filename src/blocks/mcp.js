@@ -16,7 +16,7 @@ function parseJSON(text) {
 }
 
 // Streamable HTTP can return plain JSON or a series of SSE messages.
-export function readReply(body, id) {
+function readReply(body, id) {
   const text = body.trim();
   const direct = parseJSON(text);
   const messages = direct ? [direct] : text.split(/\r?\n\r?\n/).map(event => {

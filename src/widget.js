@@ -1,5 +1,6 @@
 import { dashboard } from "./dashboard.js";
-import { createErrorWidget, createWidget, createCheckin } from "./design.js";
+import { createErrorWidget, createWidget } from "./ui/overview.js";
+import { createCheckin } from "./ui/checkin.js";
 import { handleAction, activeScreen, loadState } from "./checkin.js";
 
 export async function main() {
